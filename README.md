@@ -71,8 +71,8 @@ the exact input in node (the pre-release pages of every input were also checked 
 
 | input | raw | roadroller 2.1.0 -O2 | Mashi 0.1.7 | Sardine | Sardine `--tune` |
 |---|---|---|---|---|---|
-| [Set-A](https://github.com/ukonpower/set-a) (ukonpower, TDF 16ms #0 PC 64k, 1st; MIT) | 232,146 | 63,539 | 43,427 | **40,445** | 40,423 |
-| [Decompress of Empty](https://github.com/ukonpower/Decompress_of_Empty) (ukonpower, SESSIONS 64k, 1st; MIT) | 190,767 | 66,375 | 48,058 | **45,515** | 45,483 |
+| [Set-A](https://github.com/ukonpower/set-a) (ukonpower, TDF 16ms #0, 1st in the combined PC demo compo; MIT) | 232,146 | 63,539 | 43,427 | **40,445** | 40,423 |
+| [Decompress of Empty](https://github.com/ukonpower/Decompress_of_Empty) (ukonpower, SESSIONS in C4 LAN 2023 Spring, 1st in the combined PC demo compo; MIT) | 190,767 | 66,375 | 48,058 | **45,515** | 45,483 |
 | [Dante](https://github.com/SalvatorePreviti/js13k-2022) (Salvatore Previti, js13k 2022, 1st; MIT) | 37,206 | 17,454 | 14,444 | **13,647** | 13,505 |
 | [0mix](https://github.com/0b5vr/0mix) (0b5vr, Revision 2023; CC BY-NC 4.0) | 234,625 | 67,149 | 48,062 | **43,779** | 43,716 |
 | LAST TRAIN (ours, 196 KB JS + 67 KB wasm) | 262,440 | - | 55,896 | **51,824** | 51,785 |
