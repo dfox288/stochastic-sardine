@@ -26,7 +26,7 @@ const sameBytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0
  * @param {Uint8Array|string} js
  * @param {Uint8Array[]} [blobs]  delivered as W0, W1, ... (Uint8Array globals) before the JS runs
  * @param {{ head?: string, params?: object, strong?: boolean, tune?: number|false, onload?: boolean, verify?: boolean, workers?: number, log?: Function }} [opts]
- * strong: the stronger model (STRONG_PARAMS; `params` are laid over it): smaller pages, about 35 % slower to decode. It uses terser and
+ * strong: the stronger model (STRONG_PARAMS; `params` are laid over it): smaller pages, about 25 % slower to decode. It uses terser and
  *   zopfli too when they are on PATH (sizes.tools says which); without them the page is a little larger.
  */
 export async function packBig(js, blobs = [], { head = '', params, strong = false, tune = false, onload = false, verify = true, workers, log = () => {} } = {}) {

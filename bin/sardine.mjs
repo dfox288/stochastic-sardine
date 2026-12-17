@@ -20,7 +20,7 @@ options
   --tune [n]         search the model parameters on this input (big mode: n rounds, default 2; js13k: n candidates,
                      default 600). Slower; the tuned options are written to <out>.params.json.
   --params <file>    start from these options (a .params.json from an earlier --tune).
-  --strong           big mode: a stronger model (number contexts, a fifth mixer, boosted weight sets): smaller pages, about 35 %
+  --strong           big mode: a stronger model (number contexts, a fifth mixer, boosted weight sets): smaller pages, about 25 %
                      slower to decode. Also uses terser and zopfli on the decoder when they are on PATH (optional).
   --onload           big mode: the JS runs after the page has loaded, so a window.onload it assigns would never fire;
                      with --onload the page calls it (about +40 B).
