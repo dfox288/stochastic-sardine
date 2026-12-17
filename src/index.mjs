@@ -2,13 +2,13 @@
 //   packBig(js, blobs, opts)  -> { page, params, sizes }      raw-size page (64k class), the big model (sardine.mjs)
 //   packJs13k(js, opts)       -> { page, zip, params, sizes } zip-measured page (js13k), the js13k model (sardine13k.mjs)
 //   decodeBigPage / decodeJs13kPage: node decoders that return what a browser would run
-import { packBytes, page as bigPage, headWithMeta, DEFAULT_PARAMS, onloadTail } from './big.mjs';
+import { packBytes, page as bigPage, headWithMeta, DEFAULT_PARAMS, STRONG_PARAMS, onloadTail, hasTerser, hasZopfli } from './big.mjs';
 import { pack as pack13 } from './sardine13k.mjs';
 import { zipSegments } from './zip.mjs';
 import { tuneBig, tuneJs13k, JS13K_START } from './tune.mjs';
 import { decodeBigPage, decodeJs13kPage } from './decode.mjs';
 
-export { decodeBigPage, decodeJs13kPage, DEFAULT_PARAMS, JS13K_START };
+export { decodeBigPage, decodeJs13kPage, DEFAULT_PARAMS, STRONG_PARAMS, JS13K_START };
 
 export class SardineError extends Error {}
 
@@ -25,9 +25,16 @@ const sameBytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0
 /**
  * @param {Uint8Array|string} js
  * @param {Uint8Array[]} [blobs]  delivered as W0, W1, ... (Uint8Array globals) before the JS runs
- * @param {{ head?: string, params?: object, tune?: number|false, onload?: boolean, verify?: boolean, workers?: number, log?: Function }} [opts]
+ * @param {{ head?: string, params?: object, strong?: boolean, tune?: number|false, onload?: boolean, verify?: boolean, workers?: number, log?: Function }} [opts]
+ * strong: the stronger model (STRONG_PARAMS; `params` are laid over it): smaller pages, about 35 % slower to decode. It uses terser and
+ *   zopfli too when they are on PATH (sizes.tools says which); without them the page is a little larger.
  */
-export async function packBig(js, blobs = [], { head = '', params, tune = false, onload = false, verify = true, workers, log = () => {} } = {}) {
+export async function packBig(js, blobs = [], { head = '', params, strong = false, tune = false, onload = false, verify = true, workers, log = () => {} } = {}) {
+  if (strong) {
+    params = { ...STRONG_PARAMS, ...(params || {}) };
+    if (!hasTerser) log('strong: terser is not on PATH; the decoder names are not mangled (about 50 B larger)');
+    if (!hasZopfli) log('strong: zopfli is not on PATH; the decoder is deflated with zlib (about 45 B larger)');
+  }
   const j = checkJs(js), bl = blobs.map((b) => Buffer.from(b));
   if (/\bid\s*=\s*["']?[jk]\b/i.test(head)) throw new SardineError('the head must not use the element ids j or k (the page reads its data through them)');
   const bytes = Buffer.concat([j, ...bl]), lens = [j.length, ...bl.map((b) => b.length)];
@@ -39,7 +46,7 @@ export async function packBig(js, blobs = [], { head = '', params, tune = false,
     sizes.tuned = pt.length;
     if (pt.length < pg.length) { r = rt; pg = pt; sizes.page = pt.length; }
   }
-  Object.assign(sizes, { coded: r.blob.length, decoder: r.z.length, loader: r.loader.length, head: Buffer.byteLength(headWithMeta(head), 'latin1') });
+  Object.assign(sizes, { tools: r.tools, coded: r.blob.length, decoder: r.z.length, loader: r.loader.length, head: Buffer.byteLength(headWithMeta(head), 'latin1') });
   if (verify) {
     const d = decodeBigPage(pg);
     if (!sameBytes(d.js, j) || d.blobs.length !== bl.length || d.blobs.some((b, i) => !sameBytes(b, bl[i])))

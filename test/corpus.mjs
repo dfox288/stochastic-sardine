@@ -26,3 +26,17 @@ export function binary(n = 4000, seed = 3) {
 
 export const empty = () => Buffer.alloc(0);
 export const oneByte = () => Buffer.from('x');
+
+// GLSL inside a JS template string, the kind of input the number contexts are for: literals in vec3(...) / mix(...) calls whose
+// values repeat per function and argument position (as constants do in real shaders). Deterministic.
+export function glsl(n = 14000, seed = 11) {
+  const r = rng(seed), calls = ['vec3', 'mix', 'smoothstep', 'clamp', 'pow', 'vec2', 'dot'];
+  const pool = Array.from({ length: 48 }, () => (r() * 2 - 1).toFixed(1 + Math.floor(r() * 3)).replace(/^(-?)0\./, '$1.'));
+  const fav = calls.map(() => Array.from({ length: 4 }, () => Array.from({ length: 3 }, () => pool[Math.floor(r() * pool.length)])));
+  let s = 'const SHADER=`#version 300 es\nprecision highp float;uniform float t;uniform vec2 R;out vec4 o;\n';
+  for (let k = 0; s.length < n; k++) {
+    const call = () => { const c = Math.floor(r() * calls.length), a = [0, 1, 2].map((i) => (r() < 0.8 ? fav[c][i][Math.floor(r() * 3)] : (r() * 9).toFixed(2))); return `${calls[c]}(${a.join(',')})`; };
+    s += `float f${k}(vec3 p){vec3 q=${call()};float d=${call()}*p.x+${call()};return ${call()}+d;}\nvoid g${k}(){o=vec4(${call()},1);}\n`;
+  }
+  return Buffer.from(s + 'void main(){o=vec4(1);}`;\n');
+}

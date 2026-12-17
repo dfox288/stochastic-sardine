@@ -1,5 +1,5 @@
 // Reproduce the README benchmark on the openly licensed inputs.
-//   node bench/run.mjs [--data <dir>] [--tune] [names...]
+//   node bench/run.mjs [--data <dir>] [--tune] [--strong] [names...]   (--strong: also pack with the strong model)
 // Clones each source repo (git clone --depth 1, pinned commit checked) into <dir> (default bench/data/) unless it is there,
 // reads the pre-pack JS from committed files (no repo code is run: JsExe pages are unpacked by parsing their PNG), packs it
 // with Sardine and checks every page decodes to the input. Prints one JSON line per input.
@@ -13,7 +13,7 @@ import { unpng } from './unpng.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
 const di = argv.indexOf('--data'), DATA = path.resolve(di >= 0 ? argv[di + 1] : path.join(HERE, 'data'));
-const TUNE = argv.includes('--tune'), only = argv.filter((x, i) => !x.startsWith('--') && argv[i - 1] !== '--data');
+const TUNE = argv.includes('--tune'), STRONG = argv.includes('--strong'), only = argv.filter((x, i) => !x.startsWith('--') && argv[i - 1] !== '--data');
 
 const INPUTS = [
   { name: 'seta', title: 'Set-A (ukonpower), MIT', repo: 'ukonpower/set-a', dir: 'set-a', commit: '1d894ff', js: (d) => unpng(fs.readFileSync(path.join(d, 'pages/set-a.html'))) },
@@ -40,6 +40,11 @@ for (const E of INPUTS) {
   const big = await packBig(js, []);
   Object.assign(R, { page: big.page.length, decodeMs: big.sizes.decodeMs });
   if (TUNE) R.tuned = (await packBig(js, [], { tune: 2 })).page.length;
+  if (STRONG) {
+    const st = await packBig(js, [], { strong: true });
+    R.strong = { page: st.page.length, decodeMs: st.sizes.decodeMs, tools: st.sizes.tools };
+    if (TUNE) R.strong.tuned = (await packBig(js, [], { strong: true, tune: 2 })).page.length;
+  }
   if (E.js13k) {
     const z = await packJs13k(js, { tune: TUNE ? 600 : 0 });
     R.js13k = { page: z.page.length, zipSegmented: z.zip.length };

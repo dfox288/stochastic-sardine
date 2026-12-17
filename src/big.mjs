@@ -6,7 +6,9 @@
 //   LOADER   ~250 B: builds the char -> byte map, inflates DECODER with DecompressionStream, evals it
 // The decoder rebuilds the input bytes, decodes the JS part as UTF-8 into the global J and runs it with an indirect (global)
 // eval. Blob i is a Uint8Array in the global W<i> (W0, W1, ...) before the JS runs.
-import { DEF, encode, decoderJS, deflateClean, loader } from './sardine.mjs';
+import { DEF, encode, decoderJS, deflateClean, loader, hasTerser, hasZopfli } from './sardine.mjs';
+
+export { hasTerser, hasZopfli };
 
 // The parameters tuned on LAST TRAIN (195 KB of JS + GLSL, 65 KB of wasm); the default for every input, since they were
 // within 0.1-0.5 % of per-input tuning on other 64k-class inputs. The context table size cb is chosen per input (autoCb).
@@ -14,6 +16,18 @@ export const DEFAULT_PARAMS = Object.freeze({
   ind: 1, P: 16, match: { hb: 22, sh: 2, cap: 5 }, m2: { hb: 22, sh: 6, cap: 23 }, apm: { r1: 96, r2: 24, w: 1 }, lr: 450,
   lr2: 1200, mc: 14, mbc: 60, dual: 120, stw: 1, tok: 1, sel: [0, 1, 3, 6, 7, 13, 16, 26, 36, 57, 98, 136, 209, 356, 387, 396],
   lin: 4, boost: [2, 30000], hist: 110,
+});
+
+// Strong mode (--strong, opt-in; the default above is unchanged): the 0.1.0 model plus number contexts (the number so far with the
+// function and argument it sits in, and the previous number), a fifth mixer with one weight set, a learning-rate boost per
+// weight set, and retuned rates; terser over the decoder and zopfli for its deflate stream, each only when it is on PATH.
+// Decoding is about 35 % slower. Tuned on LAST TRAIN like the default.
+export const STRONG_PARAMS = Object.freeze({
+  ind: 1, P: 16, match: { hb: 22, sh: 2, cap: 3 }, m2: { hb: 22, sh: 6, cap: 19 }, apm: { r1: 96, r2: 24, w: 1 }, lr: 450,
+  lr2: 1500, mc: 28, mbc: 30, dual: 150, stw: 1, tok: 1, sel: [0, 1, 3, 6, 7, 13, 16, 26, 36, 57, 98, 136, 209, 356, 387, 396],
+  lin: 4, boost: 0, hist: 180, x: ['num4'],
+  mixs: [{ n: 24, e: 'z*8+(c1>>5)' }, { n: 768, e: 'z*256+c1' }, { n: 256, e: 'v' }, { n: 1024, e: '(c2*31+c1)*7&1023' }, { n: 1, e: '0' }],
+  sb: [2, 1000], terse: 1, zop: 1,
 });
 
 // context table size: 2^cb slots per context; 21 for big inputs (~410 MB of tables while decoding), less for small ones
@@ -45,8 +59,8 @@ export function packBytes(bytes, lens, params = DEFAULT_PARAMS, { onload = false
     if (++tries > 20) throw new Error('sardine: the coded bytes keep spelling an HTML script hazard; change a parameter');
     O = { ...O, lr: O.lr + 1 };
   }
-  const dec = decoderJS(O, lens, tail), { z, pg, K } = deflateClean(dec);
-  return { O, blob, dec, z, pg, K, loader: loader(K) };
+  const dec = decoderJS(O, lens, tail), { z, pg, K } = deflateClean(dec, { useZopfli: !!O.zop });
+  return { O, blob, dec, z, pg, K, loader: loader(K), tools: { terser: !!O.terse && hasTerser, zopfli: !!O.zop && hasZopfli } };
 }
 
 export function page(head, r) {
@@ -55,7 +69,8 @@ export function page(head, r) {
 }
 
 // what the tuner minimises: the parts that change with the parameters (coded bytes + deflated decoder)
-export const tuneScore = (bytes, lens, O) => { const r = packBytes(bytes, lens, O); return r.blob.length + r.z.length; };
+// (strong mode scores without terser and zopfli: they cost seconds per candidate and move every candidate about the same)
+export const tuneScore = (bytes, lens, O) => { const r = packBytes(bytes, lens, { ...O, terse: 0, zop: 0 }); return r.blob.length + r.z.length; };
 
 // coordinate search space for --tune; the feature switches let small inputs drop models that do not pay for their code
 export const SPACE = {
