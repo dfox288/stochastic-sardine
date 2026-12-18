@@ -20,6 +20,8 @@ It runs on Node 20 or later and has no dependencies.
 sardine intro.js -o intro.html                        # big mode
 sardine intro.js --bin music.wasm -o intro.html       # + a blob, arrives as W0 (Uint8Array)
 sardine intro.js --strong -o intro.html               # the stronger model: 0.3-0.7 % smaller, decodes ~25 % slower
+sardine intro.js --strong2 -o intro.html              # the strongest model, for inputs of ~70 KB and up: 1-4 % smaller than --strong
+sardine intro.js --xform -o intro.html                # + SVG path deltas and long strings moved: only if the page gets smaller
 sardine intro.js --head head.html --tune -o intro.html
 sardine game.js --js13k --tune --zip game.zip -o index.html
 ```
@@ -35,7 +37,8 @@ Not on npm yet: from a checkout run `node bin/sardine.mjs` (or `npm link` for th
 | `--tune [n]` | search the model options on this input. Big mode: n rounds (default 2), a few minutes for 200 KB. js13k: n candidates (default 600, ~3 min for 37 KB). The result goes to `<out>.params.json`. |
 | `--params <file>` | start from saved options (a `.params.json`) |
 | `--strong` | big mode: the stronger model, see [Strong mode](#strong-mode). The default model and its output are unchanged. |
-| `--strong2` | big mode: the strongest model, see [Strong 2](#strong-2-experimental): for inputs of 90 KB or more. |
+| `--strong2` | big mode: the strongest model, see [Strong 2 mode](#strong-2-mode). For inputs of about 70 KB or more. |
+| `--xform` | big mode: byte-exact transforms (SVG path deltas, long strings moved), kept only if the page gets smaller, see [Transforms](#transforms). Combines with any model. |
 | `--onload` | big mode: also call `window.onload` if your JS assigned one (see below) |
 | `--zip <file>` | js13k mode: write the submission zip too |
 | `--no-verify` | skip decoding the page in node after packing (every page is checked by default) |
@@ -81,44 +84,64 @@ Page bytes, no HTML head, both tools on `PATH` (Sardine 0.2.0, same bytes as the
 Decode times: node decoder (`sizes.decodeMs`), median of 3 on an M5 Max that was not idle, so read them as ratios.
 `node bench/run.mjs --strong [--tune]` reproduces the sizes.
 
-## Strong 2 (experimental)
+## Strong 2 mode
 
-`--strong2` (big mode only; API: `packBig(js, blobs, { strong: 2 })`) is strong mode with a larger model. The default model and
-the `--strong` model stay byte for byte what they were (tests pin both). It adds:
+`--strong2` (big mode only; API: `packBig(js, blobs, { strong: 2 })`) is strong mode with a larger model. The default model
+and `--strong` stay byte for byte what they were (tests pin both). It adds:
 
-- **checked context slots**: every slot of the context tables keeps 8 more bits of its context hash. A context that finds
-  another context's statistics in its slot takes a second slot or starts clean, instead of predicting from them. On a 230-290 KB
-  input the tables are full enough that this alone is worth 150-600 B;
-- **seven word- and bracket-level contexts**, each ending in "the word typed so far + the previous byte": the name last assigned
-  in the enclosing bracket (minifiers hand out names in a fixed order, so the last one says which names exist here), the word that
-  followed the previous word the last time, the bytes both match models expect, the call that closed last + the call we are in,
-  the two innermost calls, the first words of the previous and of this statement, the first argument of the call we are in;
-- **two mixers that pick their weight set by grammar state** (bracket kind, argument index, inside a number or a word, bit
-  position; the call we are in) in place of two of strong's five, so the mixing costs no more time;
-- **match recovery**: after a match breaks, the model keeps following the old position for a few bytes;
-- **packed slots**: one 8-byte record per slot instead of six arrays (about 10 % faster to decode, same arithmetic);
-- **a shift per 1 KB block for the decoder's deflate stream** instead of one shift for the whole stream, so the best stream can
-  always be used (a 2.3 KB stream has a single CR-free shift only by luck).
+- **checked context slots**: every slot keeps 8 more bits of its context hash, so a context never predicts from another
+  context's statistics; on 230-290 KB inputs the tables are full enough that this alone is worth 150-600 B;
+- **seven word- and bracket-level contexts**: the name last assigned in the enclosing bracket, the word that followed the
+  previous word last time, the bytes both match models expect, the call that closed last, the two innermost calls, the first
+  words of the previous and this statement, the first argument of the call we are in;
+- **two mixers whose weight set follows the grammar state** (bracket kind, argument index, inside a number or word) in place of
+  two of strong's five;
+- **match recovery** after a match breaks, **packed slots** (one 8-byte record per slot, about 10 % faster), and **one deflate
+  shift per 1 KB block** of the decoder, so the best decoder stream is always usable.
 
-Page bytes, no HTML head, terser and zopfli on `PATH`; every page decoded in node and compared with the input:
+Page bytes, no HTML head, terser and zopfli on `PATH`, Sardine 0.3.0 (`node bench/run.mjs --strong --strong2`); decode times
+are node CPU ratios against the default, measured on a busy machine:
 
-| input | raw | default | `--strong` | `--strong2` | `--strong2` against `--strong` |
-|---|---|---|---|---|---|
-| Set-A | 232,146 | 40,445 | 40,181 | **39,143** | -1,038 (-2.6 %) |
-| Decompress of Empty | 190,767 | 45,515 | 45,388 | **44,612** | -776 (-1.7 %) |
-| 0mix | 234,625 | 43,779 | 43,646 | **41,862** | -1,784 (-4.1 %) |
-| LAST TRAIN (ours, JS + 42 KB of blobs) | 284,993 | 66,109 | 65,682 | **64,049** | -1,633 (-2.5 %) |
-| d3 7.9.0 `d3.min.js` (not used while the model was built) | 279,706 | 61,229 | 60,999 | **59,045** | -1,954 (-3.2 %) |
-| regl 2.1.0 `regl.min.js` (not used while the model was built) | 86,891 | 21,340 | 21,299 | **21,202** | -97 (-0.5 %) |
-| Dante (big mode) | 37,206 | 13,647 | **13,612** | 13,840 | +228 |
+| input | raw | default | `--strong` | `--strong2` | against `--strong` | `--strong2`, `cb: 20` | decode, strong / strong2 |
+|---|---|---|---|---|---|---|---|
+| Set-A | 232,146 | 40,445 | 40,181 | **39,143** | -1,038 (-2.6 %) | 39,174 | 1.28 / 1.59 |
+| Decompress of Empty | 190,767 | 45,515 | 45,388 | **44,612** | -776 (-1.7 %) | 44,646 | 1.25 / 1.56 |
+| 0mix | 234,625 | 43,779 | 43,646 | **41,862** | -1,784 (-4.1 %) | 41,880 | 1.23 / 1.53 |
+| Dante (big mode) | 37,206 | 13,647 | **13,612** | 13,840 | +228 | 13,855 | 1.20 / 1.67 |
 
-**The cost:** the decoder is about 410 B bigger than strong's, so strong 2 pays from roughly 70 KB of input and loses below
-that (`--tune` may drop contexts that do not pay, but Dante still loses 68 B against tuned strong). Decoding takes about
-1.2-1.25 times as long as strong and 1.5-1.6 times as long as the default (CPU time in node and wall time in headless Chrome, on
-a machine that was not idle: read them as ratios), and needs about 590 MB of typed arrays for inputs of 64 KB or more
-(default: 410 MB).
+Two inputs that were not looked at while the model was built: d3 7.9.0 `d3.min.js` (279,706 B) 60,999 -> 59,045
+(-3.2 %), regl 2.1.0 `regl.min.js` (86,891 B) 21,299 -> 21,202 (-0.5 %).
 
-`node bench/run.mjs --strong --strong2` reproduces the public rows.
+**The cost:** the decoder is about 410 B larger than strong's, so strong 2 pays from roughly 70 KB of input and loses below
+that (Dante above). It decodes 1.5-1.7 times as slowly as the default and needs about 590 MB of typed arrays for inputs of
+64 KB or more (default: 410 MB). `params: { cb: 20 }` (a `--params` file with `{"cb":20}`) halves the tables for +15 to +34 B.
+
+## Transforms
+
+`--xform` (big mode, any model; API: `packBig(js, blobs, { xform: true })`) rewrites the input before coding and ships the
+inverse inside the page, as a small model-coded part (about 35 B for the string move, 125-220 B for the SVG one). Both
+transforms are byte-exact: the page decodes to your input, byte for byte, and the packer checks that.
+
+- **SVG path deltas**: absolute path coordinates (`M1606.75 230C1612.2 230 ...`, as Figma and most editors write them)
+  become the difference to the previous number on the same axis, computed in exact decimal arithmetic. A path the inverse would
+  not reproduce exactly (arcs, exponents, odd separators) is left alone.
+- **Long strings behind the code**: string bodies of 48 characters or more (shaders, markup) move behind the code, in their
+  order, so the code is coded without interruption.
+
+Each is tried on its own and kept only if the finished page gets smaller, so a page is never larger than without `--xform`
+(`--tune` runs after that choice; it costs 2-3 extra packs). That is why it is a flag and not part of any model: it
+would change `--strong` output, and it does nothing on pure code. Page bytes, `node bench/run.mjs --strong --strong2 --xform`:
+
+| input | default | + `--xform` | `--strong` | + `--xform` | `--strong2` | + `--xform` | kept |
+|---|---|---|---|---|---|---|---|
+| Set-A | 40,445 | 37,951 | 40,181 | 37,709 | 39,143 | **36,674** | 16 SVG paths, 71 strings |
+| Decompress of Empty | 45,515 | 45,251 | 45,388 | 45,133 | 44,612 | **44,464** | 73 strings |
+| 0mix | 43,779 | 43,700 | 43,646 | 43,567 | 41,862 | **41,812** | 26 strings |
+| Dante (big mode) | 13,647 | 13,647 | 13,612 | 13,612 | 13,840 | 13,840 | nothing |
+
+The large gain is one input: Set-A carries four SVG logos, 8.8 KB of its coded bytes. An author can get most of it by hand
+(SVGO, then optimise the paths); `--xform` saves the work. Not done on purpose: recoding base64 PNGs (it changes the data URL,
+the image stays; -9.8 KB on Decompress of Empty, but not byte-exact).
 
 ## What the page does with your code
 
@@ -232,8 +255,8 @@ Almost nothing here is new; the combination is. Stochastic Sardine stands on:
   **[pnginator](https://github.com/gasman/pnginator)** (gasman) and JsExe: self-unpacking pages and the `DecompressionStream` loader.
 - Tarhio, "On Compression of Parse Trees", for syntax-aware coding of program text.
 
-Strong 2 adds: slot check bytes with replacement (standard in lpaq and paq8); match recovery and the expected byte as a context
-(both in paq8px's MatchModel, in a richer form); the closed-group idea from paq8px's **NestModel**, which uses the content of the
+Strong 2 adds: slot check bytes with replacement (paq8px's context-slot checksums, and lpaq before it); match recovery and the
+expected byte as a context (both in paq8px's MatchModel, in a richer form); the closed-group idea from paq8px's **NestModel**, which uses the content of the
 group just closed for the next four bytes where Sardine uses the word that opened it together with the word that opened the
 enclosing group; and an indirect context at word level (paq8px's IndirectModel and WordModel keep byte histories per byte context
 or per token; Sardine's keeps the next word per word).
@@ -243,11 +266,16 @@ HTML text through a windows-1252 character map (NUL arriving as U+FFFD, CR avoid
 declaration-scope context for minified code (the name last assigned in the enclosing bracket as a context for which name
 comes next), and mixer weight sets chosen by the call the coder is inside.
 
+Transforms: delta filters before a coder are old (PNG filters, kkrunchy's x86 transform); SVGO rewrites absolute paths as
+relative ones, which changes the text for good and saves less here. Shipping the inverse as model-coded code, and doing it
+reversibly for SVG paths in a JS packer, is the small new part.
+
 ## How it was made
 
 Stochastic Sardine was built with an AI coding agent, and I want to be upfront about that. The research, the
 implementation and the benchmarking were done by Anthropic's Claude Opus 5.5. It ran in Claude Code, with Claude Sonnet 5.5
-sub-agents for parts of the implementation and measuring.
+sub-agents for parts of the implementation and measuring. The 0.3 work was done the same way: Opus 5.5 as the lead, Fable research
+agents for the model and transform research, Sonnet for the implementation.
 
 My part was direction and judgement. I set the goal (a packer to get our 64k intro LAST TRAIN under the limit), chose
 which ideas to pursue, ruled on the results, and decided what shipped and how it is released.
