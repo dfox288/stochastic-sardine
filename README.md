@@ -46,32 +46,29 @@ API: `import { packBig, packJs13k } from 'stochastic-sardine'` (see `src/index.m
 
 ## Strong mode
 
-`--strong` (big mode only; API: `packBig(js, blobs, { strong: true })`) packs with a stronger model. The default stays the
-0.1.0 model, byte for byte, so nothing changes for existing users. What `--strong` adds:
+`--strong` (big mode only; API: `packBig(js, blobs, { strong: true })`) packs with a stronger model; the default model and
+its output stay the 0.1.0 ones, byte for byte. It adds:
 
-- **number contexts**: the number typed so far (digits and `.`) with the character before it, the same with the function and
-  argument index it sits in (`vec3(` first argument), and the previous complete number. About a quarter of the coded bytes of a
-  JS + GLSL intro are numeric literals, and repeated constants are predictable from the call they sit in;
+- **number contexts**: the number typed so far with the character before it, the same with the call and argument index it
+  sits in (`vec3(` first argument), and the previous complete number. About a quarter of the coded bytes of a JS + GLSL
+  intro are numeric literals;
 - **a fifth mixer** with a single weight set under the second layer;
-- **a learning-rate boost per weight set**: a set's step is `1 + 2 / (1 + uses / 1000)` times the base rate, so rarely used sets
-  (order 1 x match state, hashed order 2) warm up quickly; this replaces the global time-based boost;
-- retuned rates and counters (the same LAST TRAIN tuning as the default; `--tune` works on top of it).
+- **a learning-rate boost per weight set** (`1 + 2 / (1 + uses / 1000)` times the base rate), so rarely used sets warm up
+  quickly; it replaces the global time-based boost;
+- retuned rates and counters (`--tune` works on top).
 
-Two optional external programs shrink the decoder further. Neither is required, nothing is installed for you, and the
-dependency-free default is untouched; when a program is not on `PATH` the page is simply a little larger and a note says so:
+Two optional programs on `PATH` shrink its decoder; neither is required or installed for you, and without them the page is
+a little larger and a note says so. `sizes.tools` of the API result says which were used.
 
-- `zopfli` (on `PATH`): the deflate stream of the decoder is built with zopfli, 1000 iterations (about 45 B smaller than zlib's
-  best on Set-A). Its output is deterministic for a given zopfli version, so the same input gives the same page on every machine that has it;
-- `terser` (on `PATH`): mangles the names inside the generated decoder (about 50 B on Set-A). Only the mangling: terser's `compress`
-  step saves nothing after deflate and made the decoder about 70 % slower in Chrome (Set-A: 5.6 s against 3.3 s).
+- `zopfli`: the decoder's deflate stream with 1000 iterations (about 45 B on Set-A; deterministic per zopfli version).
+- `terser`: name mangling inside the generated decoder only (about 50 B on Set-A). Its `compress` step saves nothing after
+  deflate and made the decoder about 70 % slower in Chrome.
 
-`sizes.tools` of the API result (`{ terser, zopfli }`) says which of the two were used.
+**The cost:** decoding is 23-28 % slower and the decoder ~40 B bigger with both tools (~140 B without). It pays from roughly
+30 KB of input with numeric literals (GLSL, parameter tables); on 1-8 KB inputs use the default or something else (see
+"Where it loses"). Without zopfli and terser Set-A is 40,281 B (-164 instead of -264).
 
-**The cost: decoding is 23-28 % slower** (median of 3 in node, M5 Max, table below), and the decoder is ~40 B bigger with both tools (~140 B without); it pays back only where the coded bytes shrink by more, i.e. on inputs of roughly 30 KB and up with numeric literals
-(GLSL, parameter tables). On 1-8 KB inputs use the default model or something else (see "Where it loses"). Measured gain on
-the bench inputs below: 0.3-0.7 % of the page, 35-264 B. Without zopfli and terser Set-A is 40,281 B (-164 instead of -264).
-
-Page bytes, no HTML head, zopfli and terser on `PATH` (Sardine 0.2.0, same bytes as the table above; "tuned" is `--tune`):
+Page bytes, no HTML head, both tools on `PATH` (Sardine 0.2.0, same bytes as the benchmark table; "tuned" is `--tune`):
 
 | input | default | `--strong` | difference | default tuned | `--strong` tuned | decode, default / `--strong` |
 |---|---|---|---|---|---|---|
@@ -80,8 +77,8 @@ Page bytes, no HTML head, zopfli and terser on `PATH` (Sardine 0.2.0, same bytes
 | Dante (big mode) | 13,647 | **13,612** | -35 | 13,505 | **13,500** | 0.47 s / 0.57 s (+23 %) |
 | 0mix | 43,779 | **43,646** | -133 | 43,716 | **43,636** | 2.95 s / 3.74 s (+27 %) |
 
-Decode times are the node decoder (`sizes.decodeMs`) on a machine that was not idle: read them as ratios. The gain is mostly the
-number contexts, which is why it is largest on Set-A (GLSL-heavy); `node bench/run.mjs --strong [--tune]` reproduces the page sizes.
+Decode times: node decoder (`sizes.decodeMs`), median of 3 on an M5 Max that was not idle, so read them as ratios.
+`node bench/run.mjs --strong [--tune]` reproduces the sizes.
 
 ## What the page does with your code
 
@@ -161,7 +158,7 @@ Both modes are bitwise context-mixing coders whose decoder is generated from the
 very same generated code as an oracle and the two cannot drift. Probabilities go to a binary rANS coder (radix 254 in big
 mode, radix 64 in js13k mode).
 
-The big model (`--strong` adds number contexts, a fifth mixer and per-set rate boosts, see above): hashed sparse byte contexts (roadroller's selectors) with a fast and a slow counter and a short bit history
+The big model (`--strong` adds to it, see above): hashed sparse byte contexts (roadroller's selectors) with a fast and a slow counter and a short bit history
 per slot; grammar contexts from a bracket parser that runs over JS and the GLSL in its strings alike (depth and innermost
 bracket; the identifier that opened the bracket, so `vec3(` and `mix(` get their own statistics; the same plus the argument
 index); indirect, statement-start-word and token-transition contexts; two match models; four mixers with their own
@@ -197,6 +194,20 @@ Almost nothing here is new; the combination is. Stochastic Sardine stands on:
 
 What may be new, small as it is: a call-context model inside a JS/GLSL packer, and reading raw coded bytes out of the
 HTML text through a windows-1252 character map (NUL arriving as U+FFFD, CR avoided by construction).
+
+## How it was made
+
+Stochastic Sardine was built with an AI coding agent, and I want to be upfront about that. The research, the
+implementation and the benchmarking were done by Anthropic's Claude Opus 5.5. It ran in Claude Code, with Claude Sonnet 5.5
+sub-agents for parts of the implementation and measuring.
+
+My part was direction and judgement. I set the goal (a packer to get our 64k intro LAST TRAIN under the limit), chose
+which ideas to pursue, ruled on the results, and decided what shipped and how it is released.
+
+That is also why the credits section above is long. The techniques come from the people and projects listed there, and
+the model's work was mostly finding, combining and tuning them. Nothing in this README asks to be taken on trust: every
+size in the tables is reproduced by `node bench/run.mjs`, from inputs fetched from their own repositories. If a number or
+a credit is wrong, please open an issue.
 
 ## Licence
 
