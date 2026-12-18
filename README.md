@@ -35,6 +35,7 @@ Not on npm yet: from a checkout run `node bin/sardine.mjs` (or `npm link` for th
 | `--tune [n]` | search the model options on this input. Big mode: n rounds (default 2), a few minutes for 200 KB. js13k: n candidates (default 600, ~3 min for 37 KB). The result goes to `<out>.params.json`. |
 | `--params <file>` | start from saved options (a `.params.json`) |
 | `--strong` | big mode: the stronger model, see [Strong mode](#strong-mode). The default model and its output are unchanged. |
+| `--strong2` | big mode: the strongest model, see [Strong 2](#strong-2-experimental): for inputs of 90 KB or more. |
 | `--onload` | big mode: also call `window.onload` if your JS assigned one (see below) |
 | `--zip <file>` | js13k mode: write the submission zip too |
 | `--no-verify` | skip decoding the page in node after packing (every page is checked by default) |
@@ -79,6 +80,45 @@ Page bytes, no HTML head, both tools on `PATH` (Sardine 0.2.0, same bytes as the
 
 Decode times: node decoder (`sizes.decodeMs`), median of 3 on an M5 Max that was not idle, so read them as ratios.
 `node bench/run.mjs --strong [--tune]` reproduces the sizes.
+
+## Strong 2 (experimental)
+
+`--strong2` (big mode only; API: `packBig(js, blobs, { strong: 2 })`) is strong mode with a larger model. The default model and
+the `--strong` model stay byte for byte what they were (tests pin both). It adds:
+
+- **checked context slots**: every slot of the context tables keeps 8 more bits of its context hash. A context that finds
+  another context's statistics in its slot takes a second slot or starts clean, instead of predicting from them. On a 230-290 KB
+  input the tables are full enough that this alone is worth 150-600 B;
+- **seven word- and bracket-level contexts**, each ending in "the word typed so far + the previous byte": the name last assigned
+  in the enclosing bracket (minifiers hand out names in a fixed order, so the last one says which names exist here), the word that
+  followed the previous word the last time, the bytes both match models expect, the call that closed last + the call we are in,
+  the two innermost calls, the first words of the previous and of this statement, the first argument of the call we are in;
+- **two mixers that pick their weight set by grammar state** (bracket kind, argument index, inside a number or a word, bit
+  position; the call we are in) in place of two of strong's five, so the mixing costs no more time;
+- **match recovery**: after a match breaks, the model keeps following the old position for a few bytes;
+- **packed slots**: one 8-byte record per slot instead of six arrays (about 10 % faster to decode, same arithmetic);
+- **a shift per 1 KB block for the decoder's deflate stream** instead of one shift for the whole stream, so the best stream can
+  always be used (a 2.3 KB stream has a single CR-free shift only by luck).
+
+Page bytes, no HTML head, terser and zopfli on `PATH`; every page decoded in node and compared with the input:
+
+| input | raw | default | `--strong` | `--strong2` | `--strong2` against `--strong` |
+|---|---|---|---|---|---|
+| Set-A | 232,146 | 40,445 | 40,181 | **39,143** | -1,038 (-2.6 %) |
+| Decompress of Empty | 190,767 | 45,515 | 45,388 | **44,612** | -776 (-1.7 %) |
+| 0mix | 234,625 | 43,779 | 43,646 | **41,862** | -1,784 (-4.1 %) |
+| LAST TRAIN (ours, JS + 42 KB of blobs) | 284,993 | 66,109 | 65,682 | **64,049** | -1,633 (-2.5 %) |
+| d3 7.9.0 `d3.min.js` (not used while the model was built) | 279,706 | 61,229 | 60,999 | **59,045** | -1,954 (-3.2 %) |
+| regl 2.1.0 `regl.min.js` (not used while the model was built) | 86,891 | 21,340 | 21,299 | **21,202** | -97 (-0.5 %) |
+| Dante (big mode) | 37,206 | 13,647 | **13,612** | 13,840 | +228 |
+
+**The cost:** the decoder is about 410 B bigger than strong's, so strong 2 pays from roughly 70 KB of input and loses below
+that (`--tune` may drop contexts that do not pay, but Dante still loses 68 B against tuned strong). Decoding takes about
+1.2-1.25 times as long as strong and 1.5-1.6 times as long as the default (CPU time in node and wall time in headless Chrome, on
+a machine that was not idle: read them as ratios), and needs about 590 MB of typed arrays for inputs of 64 KB or more
+(default: 410 MB).
+
+`node bench/run.mjs --strong --strong2` reproduces the public rows.
 
 ## What the page does with your code
 
@@ -192,8 +232,16 @@ Almost nothing here is new; the combination is. Stochastic Sardine stands on:
   **[pnginator](https://github.com/gasman/pnginator)** (gasman) and JsExe: self-unpacking pages and the `DecompressionStream` loader.
 - Tarhio, "On Compression of Parse Trees", for syntax-aware coding of program text.
 
+Strong 2 adds: slot check bytes with replacement (standard in lpaq and paq8); match recovery and the expected byte as a context
+(both in paq8px's MatchModel, in a richer form); the closed-group idea from paq8px's **NestModel**, which uses the content of the
+group just closed for the next four bytes where Sardine uses the word that opened it together with the word that opened the
+enclosing group; and an indirect context at word level (paq8px's IndirectModel and WordModel keep byte histories per byte context
+or per token; Sardine's keeps the next word per word).
+
 What may be new, small as it is: a call-context model inside a JS/GLSL packer, and reading raw coded bytes out of the
-HTML text through a windows-1252 character map (NUL arriving as U+FFFD, CR avoided by construction).
+HTML text through a windows-1252 character map (NUL arriving as U+FFFD, CR avoided by construction). In strong 2: the
+declaration-scope context for minified code (the name last assigned in the enclosing bracket as a context for which name
+comes next), and mixer weight sets chosen by the call the coder is inside.
 
 ## How it was made
 

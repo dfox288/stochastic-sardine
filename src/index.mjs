@@ -2,13 +2,13 @@
 //   packBig(js, blobs, opts)  -> { page, params, sizes }      raw-size page (64k class), the big model (sardine.mjs)
 //   packJs13k(js, opts)       -> { page, zip, params, sizes } zip-measured page (js13k), the js13k model (sardine13k.mjs)
 //   decodeBigPage / decodeJs13kPage: node decoders that return what a browser would run
-import { packBytes, page as bigPage, headWithMeta, DEFAULT_PARAMS, STRONG_PARAMS, onloadTail, hasTerser, hasZopfli } from './big.mjs';
+import { packBytes, page as bigPage, headWithMeta, DEFAULT_PARAMS, STRONG_PARAMS, STRONG2_PARAMS, SPACE, SPACE2, onloadTail, hasTerser, hasZopfli } from './big.mjs';
 import { pack as pack13 } from './sardine13k.mjs';
 import { zipSegments } from './zip.mjs';
 import { tuneBig, tuneJs13k, JS13K_START } from './tune.mjs';
 import { decodeBigPage, decodeJs13kPage } from './decode.mjs';
 
-export { decodeBigPage, decodeJs13kPage, DEFAULT_PARAMS, STRONG_PARAMS, JS13K_START };
+export { decodeBigPage, decodeJs13kPage, DEFAULT_PARAMS, STRONG_PARAMS, STRONG2_PARAMS, JS13K_START };
 
 export class SardineError extends Error {}
 
@@ -26,12 +26,13 @@ const sameBytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0
  * @param {Uint8Array|string} js
  * @param {Uint8Array[]} [blobs]  delivered as W0, W1, ... (Uint8Array globals) before the JS runs
  * @param {{ head?: string, params?: object, strong?: boolean, tune?: number|false, onload?: boolean, verify?: boolean, workers?: number, log?: Function }} [opts]
- * strong: the stronger model (STRONG_PARAMS; `params` are laid over it): smaller pages, about 25 % slower to decode. It uses terser and
- *   zopfli too when they are on PATH (sizes.tools says which); without them the page is a little larger.
+ * strong: true = the stronger model (STRONG_PARAMS; `params` are laid over it): smaller pages, about 25 % slower to decode; 2 = strong 2
+ *   (STRONG2_PARAMS): smaller again and slower again. Both use terser and
+ *   zopfli when they are on PATH (sizes.tools says which); without them the page is a little larger.
  */
 export async function packBig(js, blobs = [], { head = '', params, strong = false, tune = false, onload = false, verify = true, workers, log = () => {} } = {}) {
   if (strong) {
-    params = { ...STRONG_PARAMS, ...(params || {}) };
+    params = { ...(strong === 2 ? STRONG2_PARAMS : STRONG_PARAMS), ...(params || {}) };
     if (!hasTerser) log('strong: terser is not on PATH; the decoder names are not mangled (about 50 B larger)');
     if (!hasZopfli) log('strong: zopfli is not on PATH; the decoder is deflated with zlib (about 45 B larger)');
   }
@@ -41,7 +42,7 @@ export async function packBig(js, blobs = [], { head = '', params, strong = fals
   let r = packBytes(bytes, lens, params || DEFAULT_PARAMS, { onload }), pg = bigPage(head, r);
   const sizes = { input: bytes.length, page: pg.length, untuned: pg.length };
   if (tune) {
-    const O = await tuneBig(bytes, lens, r.O, { rounds: tune, workers, log });
+    const O = await tuneBig(bytes, lens, r.O, { rounds: tune, workers, log, space: strong === 2 ? { ...SPACE, ...SPACE2 } : SPACE });
     const rt = packBytes(bytes, lens, O, { onload }), pt = bigPage(head, rt);
     sizes.tuned = pt.length;
     if (pt.length < pg.length) { r = rt; pg = pt; sizes.page = pt.length; }

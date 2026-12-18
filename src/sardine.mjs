@@ -34,6 +34,12 @@ export const DEF = {
 //   mixs  the mixer list: { n: weight sets, e: selector expression }; a fifth mixer with one weight set (e: '0') is the cm3x choice
 //   sb    per-weight-set learning-rate boost: [amount, decay] scales a set's step by 1 + amount / (1 + uses / decay)
 //   terse run terser over the generated decoder (when it is on PATH)
+// Strong-2 extras (research 2026-12-18; opt-in the same way):
+//   x     more presets: decl, windir, mexp, popped, path, stmt, arg1 (see XA)
+//   ck    checked context slots: every slot keeps 8 more bits of its context hash; a slot that belongs to another context is not
+//         read as if it were ours: the context takes a second slot (index ^ 4660) or replaces the one with fewer observations
+//   match.rec [min, budget]: after a match longer than min breaks, keep following the old position for up to budget misses
+//   (mixs: two of the mixers pick their weight set by grammar state, see STRONG2_PARAMS in big.mjs)
 const NUM = 'Math.imul(nt+nl,0x9E3779B1)+43', NUMF = 'nt?Math.imul(Math.imul(nt+nl,0x9E3779B1)+SW[d]+SN[d]*31,0x2545F491)+47:0';
 export const XA = {
   num4: {
@@ -41,14 +47,34 @@ export const XA = {
     xu: '(c>47&&c<58||c==46)&&!(iw[c2]&&!nt)?nt=Math.imul(nt+c+1,0x2545F491):(nt&&(np=nt),nt=0,nl=c);',
     xc: [NUM, NUMF, 'Math.imul(Math.imul(nt+nl,0x9E3779B1)+np,0x2545F491)+49'],
   },
+  // H(a, b) is a two-word hash the decoder defines once (expandX adds it when a preset uses it).
+  // Every context below ends in "+ the word typed so far + the previous byte". They need the bracket parser (gram).
+  // decl: the name last assigned (word before a '=', not a property) in the innermost open bracket; a bracket inherits it from the one
+  // around it and loses it when it closes. In minified code the next name a scope declares follows from the last one, and the names
+  // it uses are the ones declared so far.
+  decl: { xs: 'let LD=[0,0],ws=0', xu: '(c==40||c==91||c==123)&&(LD[d]=LD[d-1]);iw[c]?Wd||(ws=c2):c==61&&Wd&&ws!=46&&(LD[d]=Wd);', xc: ['H(LD[d],Wd+c1*71)+59'] },
+  // windir: the word that followed the previous word the last time (word-level indirect context; numbers count as words)
+  windir: { xs: 'let w1=0,IW=new Int32Array(65536)', xu: 'iw[c]||Wd&&(IW[w1&65535]=Wd,w1=Wd);', xc: ['H(IW[w1&65535],Wd+c1*71)+61'] },
+  // mexp: the bytes both match models expect next, with their match lengths
+  mexp: { xc: ['H(G?(o[Q]+1)*32+(G>31?31:G):0,G2?(o[Q2]+1)*32+(G2>31?31:G2):0)+73'] },
+  // popped: the word that opened the bracket closed last (the previous call) + the word that opened the bracket we are in
+  popped: { xs: 'let pw=0', xu: '(c==41||c==93||c==125)&&(pw=SW[d+1]);', xc: ['H(pw,SW[d]+Wd*31)+c1'] },
+  // path: the words that opened the two innermost brackets (call inside call)
+  path: { xc: ['H(SW[d],(d?SW[d-1]:0)+Wd*31)+c1'] },
+  // stmt: the first word of the previous statement + the first word of this one
+  stmt: { xs: 'let q1=0,qf=0,qr=1', xu: 'iw[c]||(Wd&&qr&&(qf=Wd,qr=0),(c==59||c==123||c==125)&&(q1=qf,qf=0,qr=1));', xc: ['H(q1,qf+Wd*31)+c1'] },
+  // arg1: the first word inside the innermost bracket (the first argument) + the word that opened it
+  arg1: { xs: 'let FA=[0]', xu: '(c==40||c==91||c==123)?FA[d]=0:iw[c]||Wd&&!FA[d]&&(FA[d]=Wd);', xc: ['H(FA[d],SW[d]+Wd*31)+c1'] },
 };
 function expandX(O) {
   if (!O.x?.length) return O;
   const o = { ...O };
+  if (O.x.some((nm) => JSON.stringify(XA[nm] || '').includes('H('))) o.xs = [o.xs, 'let H=(a,b)=>Math.imul(Math.imul(a,0x9E3779B1)+b,0x2545F491)'].filter(Boolean).join(';');
   for (const nm of O.x) {
     const X = XA[nm];
     if (!X) throw new Error(`sardine: unknown context preset ${JSON.stringify(nm)} (known: ${Object.keys(XA).join(', ')})`);
     o.xs = [o.xs, X.xs].filter(Boolean).join(';'); o.xu = (o.xu || '') + (X.xu || ''); o.xc = [...(o.xc || []), ...(X.xc || [])];
+    o.xp = (o.xp || '') + (X.xp || ''); o.xi = [...(o.xi || []), ...(X.xi || [])];   // research hooks: per byte, and extra mixer inputs per bit
   }
   return o;
 }
@@ -57,9 +83,10 @@ function expandX(O) {
 export function body(O, L, mode) {
   O = expandX({ ...DEF, ...O });
   const P = O.P, t = 2 ** (P + 1), ns = O.sel.length, ng = O.gram ? 3 : 0, ni = O.ind ? 2 : 0, nx = (O.stw ? 1 : 0) + (O.tok ? 1 : 0), nxc = (O.xc || []).length, nh = ns + ng + ni + nx + nxc, n = nh + 2, nd = nh + 1;
-  const NIN = n + (O.dual ? nd : 0) + (O.hist ? nd : 0) + (O.m2 ? 1 : 0) + (O.lin ? nh : 0);
+  const NXI = (O.xi || []).length, NIN = n + (O.dual ? nd : 0) + (O.hist ? nd : 0) + (O.m2 ? 1 : 0) + (O.lin ? nh : 0) + NXI;
   const sels = O.sel.map((sel) => { const b = []; for (let j = 0; (1 << j) <= sel; ++j) if (sel >> j & 1) b.push(j + 1); return b.reverse(); });
   const MASK = (1 << O.cb) - 1, NT = n << O.cb;
+  if (O.pk && P !== 16) throw new Error('sardine: packed slots (pk) need P = 16');
   // mixer weight-set offsets: mc2 (24 sets), mo1 (768), c0 (256), o2h (1024)
   const MX = O.mixs || [{ n: 24 }, { n: 768 }, { n: 256 }, { n: 1024 }], NM = MX.length;
   const OFF = MX.map((m, i) => MX.slice(0, i).reduce((a, b) => a + b.n, 0)), NSET = OFF[NM - 1] + MX[NM - 1].n, NW = NSET * NIN;
@@ -67,18 +94,20 @@ export function body(O, L, mode) {
   let s = '';
   s += `let i,j,q,a,c,v,B,S,U,x,y,z,l,R=0,T=0,Mv,Cz,c1,c2,M2i=0,Wd=0,bo,TS=new Float64Array(65536).map((a,i)=>Math.log((i*2+1)/(131071-i*2))),` +
     `o=new Uint8Array(${L}),C=new Int32Array(${nh}),F=new Int32Array(${n}),X=new Int32Array(${nd}),s=new Float64Array(${NIN}),` +
-    `p=new Uint${P > 16 ? 32 : 16}Array(${NT}).fill(${1 << (P - 1)}),k=new Uint8Array(${NT}),` +
-    (O.dual ? `p2=new Uint16Array(${NT}).fill(32768),k2=new Uint8Array(${NT}),` : '') +
-    (O.hist ? `hb=new Uint8Array(${NT}),sm=new Float64Array(${nd * 256}).fill(.5),sn=new Uint16Array(${nd * 256}),` : '') +
+    (O.pk ? `D=new Uint16Array(new BigUint64Array(${NT}).fill(2147516416n).buffer),K=new Uint8Array(D.buffer),${O.ck ? 'N=new Uint32Array(D.buffer),' : ''}` :
+      `p=new Uint${P > 16 ? 32 : 16}Array(${NT}).fill(${1 << (P - 1)}),k=new Uint8Array(${NT}),` +
+      (O.dual ? `p2=new Uint16Array(${NT}).fill(32768),k2=new Uint8Array(${NT}),` : '') + (O.ck ? `ck=new Uint8Array(${NT}),` : '')) +
+    (O.hist ? `${O.pk ? '' : `hb=new Uint8Array(${NT}),`}sm=new Float64Array(${nd * 256}).fill(.5),sn=new Uint16Array(${nd * 256}),` : '') +
     `Wt=new Float64Array(${NW}),Wm=new Float64Array(${NM}).fill(${String(1 / NM).replace(/^0\./, '.')}),mo=new Float64Array(${NM}),mb=new Int32Array(${NM}),` +
-    `G=0,Q=0,h=0,E=0,Hm=new Int32Array(${1 << O.match.hb}),` +
+    `G=0,Q=0,h=0,E=0,${O.match.rec ? 'Rb=0,' : ''}Hm=new Int32Array(${1 << O.match.hb}),` +
     (O.m2 ? `G2=0,Q2=0,h2=0,E2=0,Hn=new Int32Array(${1 << O.m2.hb}),pm=new Float64Array(64).fill(.5),km=new Uint8Array(64),` : '') +
     (O.gram ? `SB=[0],SW=[0],SN=[0],d=0,` : '') + (O.ind ? `t1=new Uint16Array(256),t2=new Uint16Array(65536),` : '') + (O.stw ? `f=0,fr=1,` : '') + (O.tok ? `ps=0,ss=0,` : '') +
     `iw=new Uint8Array(256).map((a,i)=>/\\w/.test(String.fromCharCode(i))),` +
     `A1=new Float32Array(${256 * 33}).map((a,i)=>1/(1+Math.exp(8-i%33/2))),A2=new Float32Array(${65536 * 33}).map((a,i)=>1/(1+Math.exp(8-i%33/2))),` +
     `SL=${JSON.stringify(sels)};` + (O.xs ? O.xs + ';' : '') + (O.sb ? `let Sc=new Float64Array(${NSET});` : '');
   s += `for(l=0;l<${L};l++){c1=l?o[l-1]:0;c2=l>1?o[l-2]:0;`;
-  s += `if(l){c=c1;G=G&&o[Q]==c?(Q++,G+1):0;h=h*${1 << O.match.sh}+c&${(1 << O.match.hb) - 1};G||(G=+!!(Q=Hm[h]));Hm[h]=l;`;
+  if (O.match.rec) s += `if(l){c=c1;Q&&(o[Q++]==c?G++:(G>${O.match.rec[0]}&&(Rb=${O.match.rec[1]}),G=Rb-->0?1:(Q=0)));h=h*${1 << O.match.sh}+c&${(1 << O.match.hb) - 1};G<2&&Hm[h]&&(Q=Hm[h],G=1);Hm[h]=l;`;
+  else s += `if(l){c=c1;G=G&&o[Q]==c?(Q++,G+1):0;h=h*${1 << O.match.sh}+c&${(1 << O.match.hb) - 1};G||(G=+!!(Q=Hm[h]));Hm[h]=l;`;
   if (O.m2) s += `G2=G2&&o[Q2]==c?(Q2++,G2+1):0;h2=h2*${1 << O.m2.sh}+c&${(1 << O.m2.hb) - 1};G2||(G2=+!!(Q2=Hn[h2]));Hn[h2]=l;`;
   if (O.xu0) s += O.xu0;
   if (O.gram) s += `c==40||c==91||c==123?(SB[++d]=c,SW[d]=Wd,SN[d]=0):(c==41||c==93||c==125)&&d?d--:(c==44||c==59)&&SN[d]++;`;
@@ -96,17 +125,28 @@ export function body(O, L, mode) {
   if (O.stw) s += `C[${xi++}]=Math.imul(Math.imul(f,0x2545F491)+c1,0x9E3779B1)+33;`;
   if (O.tok) s += `C[${xi++}]=Math.imul(Math.imul(ps,0x2545F491)+Wd*7+ss,0x9E3779B1)+37;`;
   (O.xc || []).forEach((e) => { s += `C[${xi++}]=${e};`; });
+  if (O.xp) s += O.xp;
   s += `bo=${O.boost ? `(1+${O.boost[0]}*Math.exp(-l/${O.boost[1]}))/${O.lr}` : `1/${O.lr}`};`;
   s += `for(v=1;v<256;){Cz=Math.clz32(v);Mv=(E>>Cz-23)==v&&G;`;
   // renormalise the rANS state before each bit
   if (mode === 'dec') s += `for(;T<${1 << (ANS_BITS - 8)};)T=T*${NSYM}+I[R++];`;
-  s += `for(i=0;i<${nh};i++)F[i]=(${MASK}&C[i]*997+v)+(i<<${O.cb});F[${nh}]=(Mv?(G>${O.match.cap}?${O.match.cap}:G)*2+(E>>Cz-24&1)+1:0)+(${nh}<<${O.cb});F[${nh + 1}]=(${MASK}&Wd*997+v)+(${nh + 1}<<${O.cb});`;
-  s += `for(i=0;i<${n};i++)s[i]=TS[p[F[i]]];`;
+  // pk (packed slots): one 8-byte record per slot (p, p2 as Uint16; k, k2, history, check as bytes), so a slot costs one cache line, not six.
+  // F[i] is then the Uint16 index of p; the model's arithmetic is the same. Little-endian typed arrays (every browser platform).
+  if (O.pk && O.ck) s += `for(i=0;i<${nh};i++)x=C[i]*997+v,a=(${MASK}&x)+(i<<${O.cb})<<3,y=x>>>${O.cb}&255,K[a+7]!=y&&(c=a^37280,K[c+7]==y?a=c:(K[c+4]<K[a+4]&&(a=c),` +
+    `N[a>>2]=2147516416,N[(a>>2)+1]=y<<24)),F[i]=a>>1;`;
+  else if (O.pk) s += `for(i=0;i<${nh};i++)F[i]=(${MASK}&C[i]*997+v)+(i<<${O.cb})<<2;`;
+  else if (O.ck) s += `for(i=0;i<${nh};i++)x=C[i]*997+v,a=(${MASK}&x)+(i<<${O.cb}),y=x>>>${O.cb}&255,ck[a]!=y&&(c=a^4660,ck[c]==y?a=c:(k[c]<k[a]&&(a=c),ck[a]=y,` +
+    `p[a]=${1 << (P - 1)},k[a]=0${O.dual ? ',p2[a]=32768,k2[a]=0' : ''}${O.hist ? ',hb[a]=0' : ''})),F[i]=a;`;
+  else s += `for(i=0;i<${nh};i++)F[i]=(${MASK}&C[i]*997+v)+(i<<${O.cb});`;
+  const PK = O.pk ? '<<2' : '', pA = O.pk ? 'D' : 'p';
+  s += `F[${nh}]=(Mv?(G>${O.match.cap}?${O.match.cap}:G)*2+(E>>Cz-24&1)+1:0)+(${nh}<<${O.cb})${PK};F[${nh + 1}]=(${MASK}&Wd*997+v)+(${nh + 1}<<${O.cb})${PK};`;
+  s += `for(i=0;i<${n};i++)s[i]=TS[${pA}[F[i]]];`;
   let off = n;
-  if (O.dual) { s += `for(i=0;i<${nd};i++)s[${off}+i]=TS[p2[F[i<${nh}?i:${nh + 1}]]];`; off += nd; }
-  if (O.hist) { s += `for(i=0;i<${nd};i++)q=X[i]=i*256+hb[F[i<${nh}?i:${nh + 1}]],s[${off}+i]=TS[sm[q]*65535.99|0];`; off += nd; }
+  if (O.dual) { s += `for(i=0;i<${nd};i++)s[${off}+i]=TS[${O.pk ? `D[F[i<${nh}?i:${nh + 1}]+1]` : `p2[F[i<${nh}?i:${nh + 1}]]`}];`; off += nd; }
+  if (O.hist) { s += `for(i=0;i<${nd};i++)q=X[i]=i*256+${O.pk ? `K[F[i<${nh}?i:${nh + 1}]*2+6]` : `hb[F[i<${nh}?i:${nh + 1}]]`},s[${off}+i]=TS[sm[q]*65535.99|0];`; off += nd; }
   if (O.m2) { s += `M2i=(E2>>Cz-23)==v&&G2?(G2>${O.m2.cap}?${O.m2.cap}:G2)*2+(E2>>Cz-24&1)+1:0;a=pm[M2i];s[${off}]=Math.log((a+1e-4)/(1.0001-a));`; off++; }
-  if (O.lin) s += `for(i=0;i<${nh};i++)s[${off}+i]=(p[F[i]]/${1 << P}-.5)*${O.lin};`;
+  if (O.lin) s += `for(i=0;i<${nh};i++)s[${off}+i]=(${pA}[F[i]]/${1 << P}-.5)*${O.lin};`;
+  (O.xi || []).forEach((e, q) => { s += e.replaceAll('@', String(NIN - NXI + q)); });
   // mixers
   s += `z=Mv?(G>3)+1:0;` + (O.mixs ? MX.map((m, q) => `mb[${q}]=(${OFF[q] ? OFF[q] + '+' : ''}(${m.e}))*${NIN};`).join('') :
     `mb[0]=(z*8+(c1>>5))*${NIN};mb[1]=(${OFF[1]}+z*256+c1)*${NIN};mb[2]=(${OFF[2]}+v)*${NIN};mb[3]=(${OFF[3]}+((c2*31+c1)*7&1023))*${NIN};`);
@@ -119,9 +159,15 @@ export function body(O, L, mode) {
   s += `A1[a]+=(B-A1[a])*(1-x)/${A.r1};A1[a+1]+=(B-A1[a+1])*x/${A.r1};A2[c]+=(B-A2[c])*(1-x)/${A.r2};A2[c+1]+=(B-A2[c+1])*x/${A.r2};`;
   // updates: layer 1 against each mixer's own output, layer 2 against the mixed probability
   s += `for(y=B-S/${t},q=0;q<${NM};q++){for(x=(B-1/(1+Math.exp(-mo[q])))*bo${O.sb ? `*(1+${O.sb[0]}/(1+(Sc[mb[q]/${NIN}]=Sc[mb[q]/${NIN}]+1)/${O.sb[1]}))` : ''},a=mb[q],i=0;i<${NIN};i++)Wt[a+i]+=s[i]*x;Wm[q]+=mo[q]*y/${O.lr2}}`;
+  if (O.pk) {
+    s += `for(i=0;i<${n};i++)a=F[i],c=a*2+4,D[a]+=(B*65536-D[a]<<13)/((K[c]+=K[c]<${O.mc})+1/${O.mbc})>>13;`;
+    if (O.dual) s += `for(i=0;i<${nd};i++)a=F[i<${nh}?i:${nh + 1}]+1,c=a*2+3,D[a]+=(B*65536-D[a])/((K[c]+=K[c]<${O.dual})+1.5)|0;`;
+    if (O.hist) s += `for(i=0;i<${nd};i++)a=F[i<${nh}?i:${nh + 1}]*2+6,q=X[i],sm[q]+=(B-sm[q])/((sn[q]+=sn[q]<${O.hist})+.5),q=K[a],q=q?q*2+B:2+B,K[a]=q>255?q&127|128:q;`;
+  } else {
   s += `for(i=0;i<${n};i++)a=F[i],p[a]+=(B*${1 << P}-p[a]<<${29 - P})/((k[a]+=k[a]<${O.mc})+1/${O.mbc})>>${29 - P};`;
   if (O.dual) s += `for(i=0;i<${nd};i++)a=F[i<${nh}?i:${nh + 1}],p2[a]+=(B*65536-p2[a])/((k2[a]+=k2[a]<${O.dual})+1.5)|0;`;
   if (O.hist) s += `for(i=0;i<${nd};i++)a=F[i<${nh}?i:${nh + 1}],q=X[i],sm[q]+=(B-sm[q])/((sn[q]+=sn[q]<${O.hist})+.5),q=hb[a],q=q?q*2+B:2+B,hb[a]=q>255?q&127|128:q;`;
+  }
   if (O.m2) s += `pm[M2i]+=(B-pm[M2i])/((km[M2i]+=km[M2i]<255)+.5);`;
   s += `v=v*2+B}o[l]=v-256}`;
   return s;
@@ -182,7 +228,7 @@ function zopfli(buf) {
 export function deflateClean(js, { useZopfli = false } = {}) {
   useZopfli = useZopfli && hasZopfli;
   let best = null, rawMin = Infinity;
-  for (let pad = 0; pad < 64; pad++) {
+  for (let pad = 0; pad < 64 || (!best && pad < 4096); pad++) {   // a stream of 2.3 KB or more uses nearly every byte value: keep padding until one has a CR-free shift
     if (pad >= 12 && best && best.cost <= rawMin && (!useZopfli || best.zop || pad >= 48)) break;
     const src = ';'.repeat(pad) + js, cands = [];
     if (useZopfli && pad < 48 && !(best && best.zop)) {
@@ -208,6 +254,40 @@ export function deflateClean(js, { useZopfli = false } = {}) {
   return best;
 }
 
+// Strong 2 (O.kb): a shift per block of 2^sh stream bytes instead of one shift for the whole stream. A deflate stream of 2.3 KB uses every
+// byte value about 97 times in 100, so one CR-free shift exists only by luck (the search above then pads, or falls back to a stream a few
+// hundred bytes longer); a block of 512 or 1024 bytes nearly always has a free value. Costs about 20 B of loader and takes the best stream.
+export function deflateBlocks(js, { useZopfli = false } = {}) {
+  useZopfli = useZopfli && hasZopfli;
+  const src = Buffer.from(js, 'latin1'), cands = [];
+  if (useZopfli) {
+    const z = zopfli(src);
+    if (zlib.inflateRawSync(z).toString('latin1') !== js) throw new Error('sardine: the zopfli stream does not round-trip');
+    cands.push(z);
+  }
+  for (const level of [9, 8]) for (const memLevel of [9, 8]) cands.push(zlib.deflateRawSync(src, { level, memLevel }));
+  let best = null;
+  for (const z of cands) for (let sh = 13; sh >= 8; sh--) {
+    const nb = Math.ceil(z.length / 2 ** sh) || 1, free = [];
+    for (let j = 0; j < nb; j++) {
+      const has = new Uint8Array(256);
+      for (const b of z.subarray(j << sh, (j + 1) << sh)) has[b] = 1;
+      free.push(KS.filter((K) => !has[(13 + K) & 255]).sort((a, b) => kCost(a) - kCost(b) || a - b));
+    }
+    if (free.some((f) => !f.length)) continue;
+    for (let tryN = 0; tryN < 40; tryN++) {   // a script hazard in the shifted bytes: take other shifts
+      const K = free.map((f, j) => f[(tryN * (j + 1)) % f.length]), pg = Buffer.from(z.map((b, i) => (b - K[i >> sh]) & 255));
+      if (hazard(pg)) continue;
+      const one = nb === 1, cost = z.length + (one ? kCost(K[0]) : K.join(',').length + 12);
+      if (!best || cost < best.cost) best = { z, pg, K: one ? K[0] : K, sh, src: js, cost };
+      break;
+    }
+  }
+  if (!best) throw new Error('sardine: no CR-free block shifts found');
+  return best;
+}
+
 // the page loader: builds M (page char -> byte; U+FFFD is a NUL the parser replaced), inflates #k and runs it
-export const loader = (K) => `for(d=new TextDecoder('windows-1252'),M={'\\ufffd':0},b=0;b<256;b++)M[d.decode(new Uint8Array([b]))]=b;` +
-  `new Response(new Blob([new Uint8Array([...k.text].map(c=>M[c]${K ? `+${K}` : ''}))]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text().then(eval)`;
+// K: one shift for the whole stream, or (strong 2) an array of shifts, one per block of 2^sh bytes
+export const loader = (K, sh) => `for(d=new TextDecoder('windows-1252'),M={'\\ufffd':0},b=0;b<256;b++)M[d.decode(new Uint8Array([b]))]=b;` +
+  `new Response(new Blob([new Uint8Array([...k.text].map(${Array.isArray(K) ? `(c,i)=>M[c]+[${K}][i>>${sh}]` : `c=>M[c]${K ? `+${K}` : ''}`}))]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text().then(eval)`;

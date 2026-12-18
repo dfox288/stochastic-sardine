@@ -27,9 +27,11 @@ test('pages decode and run in headless Chrome', { skip: !puppeteer && 'puppeteer
       `\nwindow.R={u:'Grüße 🐟',n:J.length,b:typeof W0=='object'?[...W0].reduce((a,x)=>a*31+x>>>0,7):null};onload=()=>R.loaded=1;`);
     const blob = C.binary(3000), want = [...blob].reduce((a, x) => (a * 31 + x) >>> 0, 7);
     const big = await packBig(js, [blob], { onload: true });
+    const big2 = await packBig(js, [blob], { onload: true, strong: 2 });   // packed slots: BigUint64Array and three views of one buffer
     const p13 = await packJs13k(Buffer.from(`window.R={u:'Grüße 🐟',n:1};onload=()=>R.loaded=1;`));
     for (const [name, pg, check] of [
       ['big.html', big.page, (R) => { assert.equal(R.b, want); assert.equal(R.n, js.toString().length); }],
+      ['big2.html', big2.page, (R) => { assert.equal(R.b, want); assert.equal(R.n, js.toString().length); }],
       ['js13k.html', p13.page, (R) => assert.equal(R.n, 1)],
     ]) {
       fs.writeFileSync(path.join(dir, name), pg);

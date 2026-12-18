@@ -6,7 +6,7 @@
 //   LOADER   ~250 B: builds the char -> byte map, inflates DECODER with DecompressionStream, evals it
 // The decoder rebuilds the input bytes, decodes the JS part as UTF-8 into the global J and runs it with an indirect (global)
 // eval. Blob i is a Uint8Array in the global W<i> (W0, W1, ...) before the JS runs.
-import { DEF, encode, decoderJS, deflateClean, loader, hasTerser, hasZopfli } from './sardine.mjs';
+import { DEF, encode, decoderJS, deflateClean, deflateBlocks, loader, hasTerser, hasZopfli } from './sardine.mjs';
 
 export { hasTerser, hasZopfli };
 
@@ -29,6 +29,23 @@ export const STRONG_PARAMS = Object.freeze({
   mixs: [{ n: 24, e: 'z*8+(c1>>5)' }, { n: 768, e: 'z*256+c1' }, { n: 256, e: 'v' }, { n: 1024, e: '(c2*31+c1)*7&1023' }, { n: 1, e: '0' }],
   sb: [2, 1000], terse: 1, zop: 1,
 });
+
+// Strong 2 (--strong2, opt-in; research 2026-12-18): strong plus checked context slots, seven word- and bracket-level contexts, match recovery,
+// and two mixers that pick their weight set by grammar state in place of two of strong's five. Decoding is slower again (see the README).
+const GRAM_BITS = '(SB[d]>>5)*64+(SN[d]<15?SN[d]:15)*4+!!nt*2+!!Wd';   // bracket kind, argument index, inside a number, inside a word
+export const STRONG2_PARAMS = Object.freeze({
+  ...STRONG_PARAMS, match: { hb: 22, sh: 2, cap: 3, rec: [2, 8] }, ck: 1, pk: 1, kb: 1,
+  x: ['num4', 'decl', 'windir', 'mexp', 'popped', 'path', 'stmt', 'arg1'],
+  mixs: [{ n: 768, e: 'z*256+c1' }, { n: 256, e: 'v' }, { n: 1024, e: '(c2*31+c1)*7&1023' },
+    { n: 2048, e: `(${GRAM_BITS})*8+Cz-24` },   // grammar state x bit position
+    { n: 4096, e: '(H(SW[d],0)>>>24)*16+(SN[d]<3?SN[d]:3)*4+!!nt*2+!!Wd' }],   // the call we are in x argument index
+});
+// --tune on a strong-2 model may also drop what does not pay for its decoder code on a small input
+const drop = (a, x) => a.filter((y) => y !== x);
+export const SPACE2 = {
+  ck: [0, 1], 'match.rec': [0, [2, 8]],
+  x: STRONG2_PARAMS.x.slice(1).map((nm) => drop(STRONG2_PARAMS.x, nm)),
+};
 
 // context table size: 2^cb slots per context; 21 for big inputs (~410 MB of tables while decoding), less for small ones
 export const autoCb = (n) => Math.max(16, Math.min(21, Math.ceil(Math.log2(n + 1)) + 5));
@@ -59,8 +76,8 @@ export function packBytes(bytes, lens, params = DEFAULT_PARAMS, { onload = false
     if (++tries > 20) throw new Error('sardine: the coded bytes keep spelling an HTML script hazard; change a parameter');
     O = { ...O, lr: O.lr + 1 };
   }
-  const dec = decoderJS(O, lens, tail), { z, pg, K } = deflateClean(dec, { useZopfli: !!O.zop });
-  return { O, blob, dec, z, pg, K, loader: loader(K), tools: { terser: !!O.terse && hasTerser, zopfli: !!O.zop && hasZopfli } };
+  const dec = decoderJS(O, lens, tail), { z, pg, K, sh } = (O.kb ? deflateBlocks : deflateClean)(dec, { useZopfli: !!O.zop });
+  return { O, blob, dec, z, pg, K, loader: loader(K, sh), tools: { terser: !!O.terse && hasTerser, zopfli: !!O.zop && hasZopfli } };
 }
 
 export function page(head, r) {

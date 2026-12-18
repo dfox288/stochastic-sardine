@@ -22,6 +22,9 @@ options
   --params <file>    start from these options (a .params.json from an earlier --tune).
   --strong           big mode: a stronger model (number contexts, a fifth mixer, boosted weight sets): smaller pages, about 25 %
                      slower to decode. Also uses terser and zopfli on the decoder when they are on PATH (optional).
+  --strong2          big mode: strong plus word- and bracket-level contexts, checked context slots and grammar-selected mixers:
+                     1.6-4 % smaller than --strong on 190-290 KB inputs, about 25 % slower to decode than --strong, ~590 MB while
+                     decoding. Loses on inputs under ~70 KB.
   --onload           big mode: the JS runs after the page has loaded, so a window.onload it assigns would never fire;
                      with --onload the page calls it (about +40 B).
   --zip <file>       js13k mode: also write the submission zip (index.html in a segmented deflate stream).
@@ -57,6 +60,7 @@ function parse(argv) {
     else if (x === '--js13k') a.js13k = true;
     else if (x === '--onload') a.onload = true;
     else if (x === '--strong') a.strong = true;
+    else if (x === '--strong2') a.strong = 2;
     else if (x === '--no-verify') a.verify = false;
     else if (x === '-q' || x === '--quiet') a.quiet = true;
     else if (x.startsWith('-') && x !== '-') fail(`unknown option ${x} (sardine --help)`);

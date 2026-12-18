@@ -15,11 +15,12 @@ export function decodeBigPage(pg) {
   const a = s.indexOf(A) + A.length, b = s.indexOf(B, a), c = b + B.length, e = s.indexOf(C, c);
   if (a < A.length || b < 0 || e < 0) throw new Error('decode: not a big-mode Sardine page');
   const loader = s.slice(e + C.length, s.lastIndexOf('</script>'));
-  const K = +(loader.match(/M\[c\]\+(\d+)/)?.[1] || 0), M = charMap();
+  const kb = loader.match(/M\[c\]\+\[([\d,]+)\]\[i>>(\d+)\]/);   // strong 2: one shift per block of 2^sh bytes
+  const K = +(loader.match(/M\[c\]\+(\d+)/)?.[1] || 0), KB = kb && kb[1].split(',').map(Number), M = charMap();
   // the browser decodes the page as windows-1252 text and the HTML parser turns NUL into U+FFFD
   const text = td1252.decode(pg.subarray(a, b)).replaceAll('\0', '�');
   const ktext = td1252.decode(pg.subarray(c, e)).replaceAll('\0', '�');
-  const dec = zlib.inflateRawSync(Buffer.from([...ktext].map((ch) => (M[ch] + K) & 255))).toString('latin1');
+  const dec = zlib.inflateRawSync(Buffer.from([...ktext].map((ch, i) => (M[ch] + (KB ? KB[i >> kb[2]] : K)) & 255))).toString('latin1');
   const end = dec.lastIndexOf('(0,eval)(J)'), body = dec.slice(0, end);   // the tail is the global eval (+ the onload call); strong pages have a terser-mangled body
   if (end < 0) throw new Error('decode: no (0,eval)(J) tail in the decoder');
   const nb = [...body.matchAll(/\bW(\d+)=/g)].length, ws = Array.from({ length: nb }, (_, i) => 'W' + i);

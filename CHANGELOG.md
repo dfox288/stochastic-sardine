@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased (branch research/model-2026-12-18)
+
+- New: `--strong2` (API `packBig(..., { strong: 2 })`), strong mode with a larger model: checked context slots, seven word- and
+  bracket-level contexts, two grammar-selected mixers, match recovery, packed slots, and a shift per block for the decoder's
+  deflate stream. 776-1,954 B (1.7-4.1 %) smaller than `--strong` on 190-290 KB inputs; larger on inputs under ~70 KB. See the README.
+- The default model and the `--strong` model are unchanged, byte for byte (the strong model is now pinned by hashes too).
+- Fix: the search for a CR-free shift of the decoder's deflate stream no longer gives up after 64 paddings when it has found
+  nothing (it threw "no CR-free deflate found" for some decoders of 2.3 KB and more).
+- `bench/run.mjs --strong2`; `research/` holds the measuring tools and the contexts that were tried and not kept.
+
 ## 0.2.0
 
 - New: `--strong` (API `packBig(..., { strong: true })`), a stronger big-mode model. Number contexts (the number so far, the
