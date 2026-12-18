@@ -176,15 +176,15 @@ the exact input in node (the pre-release pages of every input were also checked 
 | [Decompress of Empty](https://github.com/ukonpower/Decompress_of_Empty) (ukonpower, SESSIONS in C4 LAN 2023 Spring, 1st in the combined PC demo compo; MIT) | 190,767 | 66,375 | 48,058 | **45,515** | 45,483 |
 | [Dante](https://github.com/SalvatorePreviti/js13k-2022) (Salvatore Previti, js13k 2022, 1st; MIT) | 37,206 | 17,454 | 14,444 | **13,647** | 13,505 |
 | [0mix](https://github.com/0b5vr/0mix) (0b5vr, Revision 2023; CC BY-NC 4.0) | 234,625 | 67,149 | 48,062 | **43,779** | 43,716 |
-| LAST TRAIN (ours, 196 KB JS + 67 KB wasm) | 262,440 | - | 55,896 | **51,824** | 51,785 |
+| our unreleased 64k intro (196 KB JS + 67 KB wasm) | 262,440 | - | 55,896 | **51,824** | 51,785 |
 
-- Mashi column: `--no-progress-bar` (its smallest page; the default page with progress bar is ~70 B bigger). For LAST TRAIN
+- Mashi column: `--no-progress-bar` (its smallest page; the default page with progress bar is ~70 B bigger). For our intro
   Mashi got the two wasm modules as one `--bin` (its `--wasm` takes one module).
 - What shipped: Set-A and Decompress of Empty shipped as JsExe PNG pages of 62,026 and 58,719 B, so Sardine frees 21.6 KB
   and 13.2 KB on them. Dante shipped as a roadroller page in a 13,312 B zip (see below). The 0mix input is the unpacked
   bundle Mashi uses as its test file.
-- roadroller and Mashi numbers for Set-A, Decompress of Empty and LAST TRAIN, and all Mashi numbers, were measured on
-  2026-12-16 on the same bytes; LAST TRAIN is our own unreleased 64k and not in `bench/run.mjs`.
+- roadroller and Mashi numbers for Set-A, Decompress of Empty and our intro, and all Mashi numbers, were measured on
+  2026-12-16 on the same bytes; our intro is not in `bench/run.mjs`.
 - roadroller writes 6 bits per character (its output is meant to be zipped), which costs it a quarter on a raw-size compo.
 
 **In a zip (js13k).** Dante, `zip -9 -X` of the page (no head) as `index.html` unless noted:
@@ -211,7 +211,7 @@ Decompress of Empty 1.6 s (1.1 / 6.1 s), Dante 0.4 s (0.26 / 1.2 s). Measured on
   6,473 B against its 6,410 B PNG page. Use RegPack, a PNG bootstrap or plain zip there.
 - **Decode time.** Mashi's decoder is WebAssembly with SIMD and decodes 1.3-1.9x faster than Sardine's JavaScript decoder
   (with Mashi's default progress bar the order flips). Sardine has no progress bar.
-- **Binary data.** Mashi models WASM code with a disassembler context and was ~130 B better on LAST TRAIN's wasm; Sardine is
+- **Binary data.** Mashi models WASM code with a disassembler context and was ~130 B better on our intro's wasm; Sardine is
   ~4 KB better on the JS. Sardine treats blobs as plain bytes.
 - **Tooling.** No progress bar, heat map or size report; one machine's measurements; young code.
 
@@ -277,7 +277,7 @@ implementation and the benchmarking were done by Anthropic's Claude Opus 5.5. It
 sub-agents for parts of the implementation and measuring. The 0.3 work was done the same way: Opus 5.5 as the lead, Fable research
 agents for the model and transform research, Sonnet for the implementation.
 
-My part was direction and judgement. I set the goal (a packer to get our 64k intro LAST TRAIN under the limit), chose
+My part was direction and judgement. I set the goal (a packer to get our unreleased 64k intro under the limit), chose
 which ideas to pursue, ruled on the results, and decided what shipped and how it is released.
 
 That is also why the credits section above is long. The techniques come from the people and projects listed there, and
