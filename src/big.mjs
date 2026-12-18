@@ -10,7 +10,7 @@ import { DEF, encode, decoderJS, deflateClean, deflateBlocks, loader, hasTerser,
 
 export { hasTerser, hasZopfli };
 
-// The parameters tuned on LAST TRAIN (195 KB of JS + GLSL, 65 KB of wasm); the default for every input, since they were
+// The parameters tuned on our unreleased 64k intro (195 KB of JS + GLSL, 65 KB of wasm); the default for every input, since they were
 // within 0.1-0.5 % of per-input tuning on other 64k-class inputs. The context table size cb is chosen per input (autoCb).
 export const DEFAULT_PARAMS = Object.freeze({
   ind: 1, P: 16, match: { hb: 22, sh: 2, cap: 5 }, m2: { hb: 22, sh: 6, cap: 23 }, apm: { r1: 96, r2: 24, w: 1 }, lr: 450,
@@ -21,7 +21,7 @@ export const DEFAULT_PARAMS = Object.freeze({
 // Strong mode (--strong, opt-in; the default above is unchanged): the 0.1.0 model plus number contexts (the number so far with the
 // function and argument it sits in, and the previous number), a fifth mixer with one weight set, a learning-rate boost per
 // weight set, and retuned rates; terser over the decoder and zopfli for its deflate stream, each only when it is on PATH.
-// Decoding is about 25 % slower. Tuned on LAST TRAIN like the default.
+// Decoding is about 25 % slower. Tuned on the same intro as the default.
 export const STRONG_PARAMS = Object.freeze({
   ind: 1, P: 16, match: { hb: 22, sh: 2, cap: 3 }, m2: { hb: 22, sh: 6, cap: 19 }, apm: { r1: 96, r2: 24, w: 1 }, lr: 450,
   lr2: 1500, mc: 28, mbc: 30, dual: 150, stw: 1, tok: 1, sel: [0, 1, 3, 6, 7, 13, 16, 26, 36, 57, 98, 136, 209, 356, 387, 396],
