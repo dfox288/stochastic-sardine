@@ -7,6 +7,7 @@ import { pack as pack13 } from './sardine13k.mjs';
 import { zipSegments } from './zip.mjs';
 import { tuneBig, tuneJs13k, JS13K_START } from './tune.mjs';
 import { decodeBigPage, decodeJs13kPage } from './decode.mjs';
+import { forward as xfForward } from './xform.mjs';
 
 export { decodeBigPage, decodeJs13kPage, DEFAULT_PARAMS, STRONG_PARAMS, STRONG2_PARAMS, JS13K_START };
 
@@ -25,12 +26,14 @@ const sameBytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0
 /**
  * @param {Uint8Array|string} js
  * @param {Uint8Array[]} [blobs]  delivered as W0, W1, ... (Uint8Array globals) before the JS runs
- * @param {{ head?: string, params?: object, strong?: boolean, tune?: number|false, onload?: boolean, verify?: boolean, workers?: number, log?: Function }} [opts]
+ * @param {{ head?: string, params?: object, strong?: boolean, tune?: number|false, xform?: boolean, onload?: boolean, verify?: boolean, workers?: number, log?: Function }} [opts]
+ * xform: byte-exact transforms (SVG path deltas, long strings moved behind the code), each kept only if the finished page gets smaller;
+ *   the page then is never larger than without. Tuning, when asked for, runs after that choice. Big mode only.
  * strong: true = the stronger model (STRONG_PARAMS; `params` are laid over it): smaller pages, about 25 % slower to decode; 2 = strong 2
  *   (STRONG2_PARAMS): smaller again and slower again. Both use terser and
  *   zopfli when they are on PATH (sizes.tools says which); without them the page is a little larger.
  */
-export async function packBig(js, blobs = [], { head = '', params, strong = false, tune = false, onload = false, verify = true, workers, log = () => {} } = {}) {
+export async function packBig(js, blobs = [], { head = '', params, strong = false, tune = false, onload = false, verify = true, workers, xform = false, log = () => {} } = {}) {
   if (strong) {
     params = { ...(strong === 2 ? STRONG2_PARAMS : STRONG_PARAMS), ...(params || {}) };
     if (!hasTerser) log('strong: terser is not on PATH; the decoder names are not mangled (about 50 B larger)');
@@ -38,15 +41,40 @@ export async function packBig(js, blobs = [], { head = '', params, strong = fals
   }
   const j = checkJs(js), bl = blobs.map((b) => Buffer.from(b));
   if (/\bid\s*=\s*["']?[jk]\b/i.test(head)) throw new SardineError('the head must not use the element ids j or k (the page reads its data through them)');
-  const bytes = Buffer.concat([j, ...bl]), lens = [j.length, ...bl.map((b) => b.length)];
-  let r = packBytes(bytes, lens, params || DEFAULT_PARAMS, { onload }), pg = bigPage(head, r);
-  const sizes = { input: bytes.length, page: pg.length, untuned: pg.length };
+  // transforms: the inverse is a model-coded part between the JS and the blobs. Each is tried on its own with a quick pack (no terser,
+  // zopfli) and kept if it shrinks; the finished pages then decide, so the result is never larger than the plain page.
+  const build = (which, quick = false) => {
+    const X = which ? xfForward(j, which) : null, xf = !!X?.code, jc = xf ? X.js : j, xb = xf ? [X.code] : [];
+    const P = quick ? { ...(params || DEFAULT_PARAMS), terse: 0, zop: 0 } : params || DEFAULT_PARAMS;
+    const bytes = Buffer.concat([jc, ...xb, ...bl]), lens = [jc.length, ...xb.map((b) => b.length), ...bl.map((b) => b.length)];
+    const r = packBytes(bytes, lens, P, { onload, xf });
+    return { X, xf, bytes, lens, r, score: r.blob.length + r.z.length };
+  };
+  let which = null;
+  if (xform) {
+    let best = build(null, true).score;
+    for (const t of ['svg', 'str']) {
+      const cand = { ...which, [t]: true }, c = build(cand, true);
+      if (!c.X.used[t]) continue;
+      log(`xform: ${t} ${c.score - best} B`);
+      if (c.score < best) { best = c.score; which = cand; }
+    }
+  }
+  let fin = build(which);
+  if (which) {
+    const plain = build(null);
+    if (bigPage(head, plain.r).length <= bigPage(head, fin.r).length) { fin = plain; log('xform: the plain page is not larger; no transform kept'); }
+  }
+  const { X, xf, bytes, lens, r: r0 } = fin;
+  let r = r0, pg = bigPage(head, r);
+  const sizes = { input: j.length + bl.reduce((a, b) => a + b.length, 0), page: pg.length, untuned: pg.length };
   if (tune) {
     const O = await tuneBig(bytes, lens, r.O, { rounds: tune, workers, log, space: strong === 2 ? { ...SPACE, ...SPACE2 } : SPACE });
-    const rt = packBytes(bytes, lens, O, { onload }), pt = bigPage(head, rt);
+    const rt = packBytes(bytes, lens, O, { onload, xf }), pt = bigPage(head, rt);
     sizes.tuned = pt.length;
     if (pt.length < pg.length) { r = rt; pg = pt; sizes.page = pt.length; }
   }
+  if (xf) sizes.xform = X.used;
   Object.assign(sizes, { tools: r.tools, coded: r.blob.length, decoder: r.z.length, loader: r.loader.length, head: Buffer.byteLength(headWithMeta(head), 'latin1') });
   if (verify) {
     const d = decodeBigPage(pg);

@@ -66,7 +66,7 @@ export const onloadTail = `;document.readyState=='complete'&&self.onload&&onload
  * @param {number[]} lens     part lengths, JS first
  * @param {object} [params]   model options (DEFAULT_PARAMS when omitted)
  */
-export function packBytes(bytes, lens, params = DEFAULT_PARAMS, { onload = false } = {}) {
+export function packBytes(bytes, lens, params = DEFAULT_PARAMS, { onload = false, xf = false } = {}) {
   let O = { ...DEF, cb: autoCb(bytes.length), ...params };
   const tail = '(0,eval)(J)' + (onload ? onloadTail : '');
   let blob, tries = 0;
@@ -76,7 +76,7 @@ export function packBytes(bytes, lens, params = DEFAULT_PARAMS, { onload = false
     if (++tries > 20) throw new Error('sardine: the coded bytes keep spelling an HTML script hazard; change a parameter');
     O = { ...O, lr: O.lr + 1 };
   }
-  const dec = decoderJS(O, lens, tail), { z, pg, K, sh } = (O.kb ? deflateBlocks : deflateClean)(dec, { useZopfli: !!O.zop });
+  const dec = decoderJS(O, lens, tail, xf), { z, pg, K, sh } = (O.kb ? deflateBlocks : deflateClean)(dec, { useZopfli: !!O.zop });
   return { O, blob, dec, z, pg, K, loader: loader(K, sh), tools: { terser: !!O.terse && hasTerser, zopfli: !!O.zop && hasZopfli } };
 }
 

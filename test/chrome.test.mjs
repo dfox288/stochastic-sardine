@@ -28,10 +28,18 @@ test('pages decode and run in headless Chrome', { skip: !puppeteer && 'puppeteer
     const blob = C.binary(3000), want = [...blob].reduce((a, x) => (a * 31 + x) >>> 0, 7);
     const big = await packBig(js, [blob], { onload: true });
     const big2 = await packBig(js, [blob], { onload: true, strong: 2 });   // packed slots: BigUint64Array and three views of one buffer
+    // transforms: SVG path deltas and a moved long string must come back exactly in the browser
+    let sd = 99; const rnd = () => ((sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296); let px = 1600, py = 230;
+    const pt = () => { px += (rnd() - 0.5) * 12; py += (rnd() - 0.5) * 12; return `${+px.toFixed(2)} ${+py.toFixed(2)}`; };
+    const svg = Array.from({ length: 8 }, () => `<path d="M${pt()}${Array.from({ length: 30 }, () => `C${pt()} ${pt()} ${pt()}`).join('')}Z"/>`).join('') + 'x'.repeat(60);
+    const js3 = Buffer.from(js.toString() + `\nR.s='${svg}';`);
+    const big3 = await packBig(js3, [blob], { onload: true, strong: 2, xform: true });
+    assert.ok(big3.sizes.xform?.svg, 'the SVG transform was kept');
     const p13 = await packJs13k(Buffer.from(`window.R={u:'Grüße 🐟',n:1};onload=()=>R.loaded=1;`));
     for (const [name, pg, check] of [
       ['big.html', big.page, (R) => { assert.equal(R.b, want); assert.equal(R.n, js.toString().length); }],
       ['big2.html', big2.page, (R) => { assert.equal(R.b, want); assert.equal(R.n, js.toString().length); }],
+      ['big3.html', big3.page, (R) => { assert.equal(R.b, want); assert.equal(R.s, svg); }],
       ['js13k.html', p13.page, (R) => assert.equal(R.n, 1)],
     ]) {
       fs.writeFileSync(path.join(dir, name), pg);

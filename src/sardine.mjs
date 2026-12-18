@@ -184,13 +184,19 @@ export function encode(bytes, O) {
 
 // the decoder program (deflated into the page): base-254 digits from #j through M (built by the loader), then the parts
 // blob i is assigned to W<i> inside the decoder closure: no local of the body may be named W<digit> (it would shadow it)
-export function decoderJS(O, lens, tail = '(0,eval)(J)') {
+// xf (transforms, see xform.mjs): part 1 is the inverse transform, a function body over J that returns J. Blobs follow it.
+export function decoderJS(O, lens, tail = '(0,eval)(J)', xf = false) {
   const L = lens.reduce((a, b) => a + b, 0);
   const b = body(O, L, 'dec');
   if (/\b(W\d|J)\b/.test(b)) throw new Error('sardine: the decoder body declares a name the page exports (W<n> or J)');
   let s = `I=[...j.text].map(c=>M[c]-(M[c]>13)-1);(()=>{${b}`;
   let off = 0;
-  lens.forEach((len, i) => { s += i ? `W${i - 1}=o.slice(${off},${off + len});` : `J=new TextDecoder().decode(o.subarray(0,${len}));`; off += len; });
+  lens.forEach((len, i) => {
+    if (!i) s += `J=new TextDecoder().decode(o.subarray(0,${len}));`;
+    else if (xf && i === 1) s += `J=Function("J",new TextDecoder().decode(o.subarray(${off},${off + len})))(J);`;
+    else s += `W${i - 1 - !!xf}=o.slice(${off},${off + len});`;
+    off += len;
+  });
   s += `})();`;
   if (O?.terse && hasTerser) {   // strong mode: terser's name mangling over the generated decoder (the globals I, J, W<n> stay). Mangle only: its compress step
     // saves nothing after deflate and makes the decoder about 70 % slower in Chrome (measured on Set-A: 5.6 s against 3.3 s)
