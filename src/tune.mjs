@@ -60,6 +60,7 @@ function moves(rnd) {
     (O) => ({ ...O, boost: pick([0, [2, 3e4], [4, 1e4], [1, 1e4]]) }),
     (O) => ({ ...O, mx: pick(MX), mode: pick(['sum', '2l']) }),
     (O) => ({ ...O, lr2: pick([300, 1000, 3000]) }),
+    (O) => (O.mode === '2l' ? { ...O, fe: pick([0, 0.5, 1]) } : O),   // fe only does anything in the two-layer mixer
     (O) => ({ ...O, dual: pick([0, 0, 16, 32, 64]) }),
     (O) => ({ ...O, q: 1 - O.q }),
     (O) => ({ ...O, mx: pick(MX) }),

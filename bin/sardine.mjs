@@ -30,6 +30,8 @@ options
   --onload           big mode: the JS runs after the page has loaded, so a window.onload it assigns would never fire;
                      with --onload the page calls it (about +40 B).
   --zip <file>       js13k mode: also write the submission zip (index.html in a segmented deflate stream).
+  --no-boost         big mode: leave out the boost stages (final-error mixer training, error mixer, layer-2 sets) that inputs of 40 KB and
+                     more get by default; the page is then the same as with 0.3.0.
   --no-verify        skip decoding the page in node after packing (it is checked by default).
   --workers <n>      threads for --tune (default: up to 8).
   -q, --quiet        print nothing but errors.
@@ -64,6 +66,7 @@ function parse(argv) {
     else if (x === '--xform') a.xform = true;
     else if (x === '--strong') a.strong = true;
     else if (x === '--strong2') a.strong = 2;
+    else if (x === '--no-boost') a.boost = false;
     else if (x === '--no-verify') a.verify = false;
     else if (x === '-q' || x === '--quiet') a.quiet = true;
     else if (x.startsWith('-') && x !== '-') fail(`unknown option ${x} (sardine --help)`);
@@ -101,7 +104,7 @@ try {
   const opts = { head, params, verify: a.verify, workers: a.workers, log };
   const r = a.js13k
     ? await packJs13k(js, { ...opts, tune: a.tune === true ? 600 : a.tune })
-    : await packBig(js, bins, { ...opts, strong: a.strong, xform: a.xform, onload: a.onload, tune: a.tune === true ? 2 : a.tune });
+    : await packBig(js, bins, { ...opts, strong: a.strong, xform: a.xform, onload: a.onload, boost: a.boost, tune: a.tune === true ? 2 : a.tune });
   fs.writeFileSync(a.out, r.page);
   if (a.zip) fs.writeFileSync(a.zip, r.zip);
   if (a.tune) fs.writeFileSync(a.out.replace(/\.html?$/i, '') + '.params.json', JSON.stringify(r.params) + '\n');

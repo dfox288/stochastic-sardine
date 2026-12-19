@@ -47,6 +47,18 @@ export const SPACE2 = {
   x: STRONG2_PARAMS.x.slice(1).map((nm) => drop(STRONG2_PARAMS.x, nm)),
 };
 
+// Boost stages (research 2026-12-19, options of the coder; packBig adds them to the presets by input size, see README "Boost stages"):
+//   fe  layer-1 mixers learn from (1-fe) x their own error + fe x the error of the layer-2 output (before the APMs): each weight set is
+//       trained as one part of the ensemble, not alone (0 = off, as before). Costs ~10 B of decoder, no time, no memory.
+//   em  a mixer whose weight set is picked by the recent size of the final error (and the match state): +14 % decode time, ~50 B of decoder
+//   l2  the layer-2 weights are picked by the previous byte (256 sets): ~13 B of decoder
+// Measured against the presets on our unreleased 64k intro, Set-A, 0mix, Decompress of Empty (net page bytes): fe -36..-193; with em and l2 on
+// strong 2 -161..-314; below 40 KB they cost more than they save, so presets get none there (em, l2: none below 128 KB).
+export function boostFor(level, n) {
+  if (n < 40960) return {};
+  return level >= 1 && n >= 131072 ? { fe: 0.5, em: 1, ...(level === 2 ? { l2: 1 } : {}) } : { fe: 0.5 };
+}
+
 // context table size: 2^cb slots per context; 21 for big inputs (~410 MB of tables while decoding), less for small ones
 export const autoCb = (n) => Math.max(16, Math.min(21, Math.ceil(Math.log2(n + 1)) + 5));
 const hazard = (b) => /<\/script|<!--|<script/i.test(b.toString('latin1'));
@@ -95,4 +107,5 @@ export const SPACE = {
   'apm.r1': [48, 96, 160], 'apm.r2': [12, 24, 48], 'match.cap': [3, 5, 8], 'm2.cap': [15, 23, 31], lin: [0, 2, 4, 8],
   boost: [0, [2, 30000], [2, 5000], [4, 2000]],
   gram: [0, 1], ind: [0, 1], stw: [0, 1], tok: [0, 1], hist: [0, 60, 110, 200], dual: [0, 60, 120, 200],
+  fe: [0, 0.3, 0.5, 0.7], em: [0, 1], l2: [0, 1],
 };

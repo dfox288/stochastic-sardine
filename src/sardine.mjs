@@ -88,17 +88,17 @@ export function body(O, L, mode) {
   const MASK = (1 << O.cb) - 1, NT = n << O.cb;
   if (O.pk && P !== 16) throw new Error('sardine: packed slots (pk) need P = 16');
   // mixer weight-set offsets: mc2 (24 sets), mo1 (768), c0 (256), o2h (1024)
-  const MX = O.mixs || [{ n: 24 }, { n: 768 }, { n: 256 }, { n: 1024 }], NM = MX.length;
+  const MX = [...(O.mixs || [{ n: 24 }, { n: 768 }, { n: 256 }, { n: 1024 }]), ...(O.em ? [{ n: 24, e: '(Er*24>7?7:Er*24|0)*3+z' }] : [])], NM = MX.length;   // em: a mixer picked by the recent final error
   const OFF = MX.map((m, i) => MX.slice(0, i).reduce((a, b) => a + b.n, 0)), NSET = OFF[NM - 1] + MX[NM - 1].n, NW = NSET * NIN;
   const A = O.apm, aw = A.w;
   let s = '';
-  s += `let i,j,q,a,c,v,B,S,U,x,y,z,l,R=0,T=0,Mv,Cz,c1,c2,M2i=0,Wd=0,bo,TS=new Float64Array(65536).map((a,i)=>Math.log((i*2+1)/(131071-i*2))),` +
+  s += `let i,j,q,a,c,v,B,S,U,x,y,z,l,R=0,T=0,Mv,Cz,c1,c2,M2i=0,Wd=0,bo,${O.em ? 'Er=.1,' : ''}${O.l2 ? 'Mw=0,' : ''}TS=new Float64Array(65536).map((a,i)=>Math.log((i*2+1)/(131071-i*2))),` +
     `o=new Uint8Array(${L}),C=new Int32Array(${nh}),F=new Int32Array(${n}),X=new Int32Array(${nd}),s=new Float64Array(${NIN}),` +
     (O.pk ? `D=new Uint16Array(new BigUint64Array(${NT}).fill(2147516416n).buffer),K=new Uint8Array(D.buffer),${O.ck ? 'N=new Uint32Array(D.buffer),' : ''}` :
       `p=new Uint${P > 16 ? 32 : 16}Array(${NT}).fill(${1 << (P - 1)}),k=new Uint8Array(${NT}),` +
       (O.dual ? `p2=new Uint16Array(${NT}).fill(32768),k2=new Uint8Array(${NT}),` : '') + (O.ck ? `ck=new Uint8Array(${NT}),` : '')) +
     (O.hist ? `${O.pk ? '' : `hb=new Uint8Array(${NT}),`}sm=new Float64Array(${nd * 256}).fill(.5),sn=new Uint16Array(${nd * 256}),` : '') +
-    `Wt=new Float64Array(${NW}),Wm=new Float64Array(${NM}).fill(${String(1 / NM).replace(/^0\./, '.')}),mo=new Float64Array(${NM}),mb=new Int32Array(${NM}),` +
+    `Wt=new Float64Array(${NW}),Wm=new Float64Array(${NM * (O.l2 ? 256 : 1)}).fill(${String(1 / NM).replace(/^0\./, '.')}),mo=new Float64Array(${NM}),mb=new Int32Array(${NM}),` +
     `G=0,Q=0,h=0,E=0,${O.match.rec ? 'Rb=0,' : ''}Hm=new Int32Array(${1 << O.match.hb}),` +
     (O.m2 ? `G2=0,Q2=0,h2=0,E2=0,Hn=new Int32Array(${1 << O.m2.hb}),pm=new Float64Array(64).fill(.5),km=new Uint8Array(64),` : '') +
     (O.gram ? `SB=[0],SW=[0],SN=[0],d=0,` : '') + (O.ind ? `t1=new Uint16Array(256),t2=new Uint16Array(65536),` : '') + (O.stw ? `f=0,fr=1,` : '') + (O.tok ? `ps=0,ss=0,` : '') +
@@ -150,15 +150,16 @@ export function body(O, L, mode) {
   // mixers
   s += `z=Mv?(G>3)+1:0;` + (O.mixs ? MX.map((m, q) => `mb[${q}]=(${OFF[q] ? OFF[q] + '+' : ''}(${m.e}))*${NIN};`).join('') :
     `mb[0]=(z*8+(c1>>5))*${NIN};mb[1]=(${OFF[1]}+z*256+c1)*${NIN};mb[2]=(${OFF[2]}+v)*${NIN};mb[3]=(${OFF[3]}+((c2*31+c1)*7&1023))*${NIN};`);
-  s += `for(S=0,q=0;q<${NM};q++){for(x=0,a=mb[q],i=0;i<${NIN};i++)x+=Wt[a+i]*s[i];mo[q]=x=x>40?40:x<-40?-40:x;S+=Wm[q]*x}`;
+  s += `${O.l2 ? `Mw=c1*${NM};` : ''}for(S=0,q=0;q<${NM};q++){for(x=0,a=mb[q],i=0;i<${NIN};i++)x+=Wt[a+i]*s[i];mo[q]=x=x>40?40:x<-40?-40:x;S+=Wm[${O.l2 ? 'Mw+' : ''}q]*x}`;
   s += `S=${t - 1}/(1+Math.exp(-S))|1;`;
   // APMs
   s += `x=Math.log(S/(${t}-S))*2+16;x=x<0?0:x>31.99?31.99:x;y=x|0;x-=y;a=v*33+y;c=(v+256*c1)*33+y;` +
     `U=(S/${t}${aw === 1 ? '' : '*' + aw}+${(4 - aw) / 2}*(A1[a]*(1-x)+A1[a+1]*x+A2[c]*(1-x)+A2[c+1]*x))/4*${t}|1;`;
   s += mode === 'dec' ? `B=T%${t}<U;T=T%${t}+(B?U:${t}-U)*(T>>${P + 1})-!B*U;` : `Y.push(U);B=Z[l]>>Math.clz32(v)-24&1;`;
   s += `A1[a]+=(B-A1[a])*(1-x)/${A.r1};A1[a+1]+=(B-A1[a+1])*x/${A.r1};A2[c]+=(B-A2[c])*(1-x)/${A.r2};A2[c+1]+=(B-A2[c+1])*x/${A.r2};`;
+  if (O.em) s += `Er+=(Math.abs(B-U/${t})-Er)*.05;`;
   // updates: layer 1 against each mixer's own output, layer 2 against the mixed probability
-  s += `for(y=B-S/${t},q=0;q<${NM};q++){for(x=(B-1/(1+Math.exp(-mo[q])))*bo${O.sb ? `*(1+${O.sb[0]}/(1+(Sc[mb[q]/${NIN}]=Sc[mb[q]/${NIN}]+1)/${O.sb[1]}))` : ''},a=mb[q],i=0;i<${NIN};i++)Wt[a+i]+=s[i]*x;Wm[q]+=mo[q]*y/${O.lr2}}`;
+  s += `for(y=B-S/${t},q=0;q<${NM};q++){for(x=${O.fe ? `((B-(j=1/(1+Math.exp(-mo[q]))))+(j-S/${t})*${O.fe})` : '(B-1/(1+Math.exp(-mo[q])))'}*bo${O.sb ? `*(1+${O.sb[0]}/(1+(Sc[mb[q]/${NIN}]=Sc[mb[q]/${NIN}]+1)/${O.sb[1]}))` : ''},a=mb[q],i=0;i<${NIN};i++)Wt[a+i]+=s[i]*x;Wm[${O.l2 ? 'Mw+' : ''}q]+=mo[q]*y/${O.lr2}}`;
   if (O.pk) {
     s += `for(i=0;i<${n};i++)a=F[i],c=a*2+4,D[a]+=(B*65536-D[a]<<13)/((K[c]+=K[c]<${O.mc})+1/${O.mbc})>>13;`;
     if (O.dual) s += `for(i=0;i<${nd};i++)a=F[i<${nh}?i:${nh + 1}]+1,c=a*2+3,D[a]+=(B*65536-D[a])/((K[c]+=K[c]<${O.dual})+1.5)|0;`;

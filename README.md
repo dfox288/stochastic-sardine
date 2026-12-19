@@ -41,6 +41,7 @@ Not on npm yet: from a checkout run `node bin/sardine.mjs` (or `npm link` for th
 | `--xform` | big mode: byte-exact transforms (SVG path deltas, long strings moved), kept only if the page gets smaller, see [Transforms](#transforms). Combines with any model. |
 | `--onload` | big mode: also call `window.onload` if your JS assigned one (see below) |
 | `--zip <file>` | js13k mode: write the submission zip too |
+| `--no-boost` | big mode: leave out the [boost stages](#boost-stages) that inputs of 40 KB and more get by default (pages as in 0.3.0) |
 | `--no-verify` | skip decoding the page in node after packing (every page is checked by default) |
 | `--workers <n>` | threads for `--tune` (default up to 8) |
 
@@ -115,6 +116,34 @@ Two inputs that were not looked at while the model was built: d3 7.9.0 `d3.min.j
 **The cost:** the decoder is about 410 B larger than strong's, so strong 2 pays from roughly 70 KB of input and loses below
 that (Dante above). It decodes 1.5-1.7 times as slowly as the default and needs about 590 MB of typed arrays for inputs of
 64 KB or more (default: 410 MB). `params: { cb: 20 }` (a `--params` file with `{"cb":20}`) halves the tables for +15 to +34 B.
+
+## Boost stages
+
+Three options of the mixers, taken from boosting (train each stage on what the ensemble still gets wrong), added automatically
+to big-mode pages by input size. `--no-boost` (API: `boost: false`) leaves them out; the page is then the 0.3.0 page.
+
+- `fe` (every big mode, inputs of 40 KB or more): each first-layer mixer learns from half its own error and half the error of
+  the second layer's output, so a weight set is trained as one part of the ensemble, not alone. About 10 B of decoder, no
+  extra decode time or memory. (With `fe` at 1, pure ensemble error, the big models diverge: +2.6 kB on the 310 KB test.)
+- `em` (`--strong`, `--strong2`, inputs of 128 KB or more): one more mixer whose weight set is picked by the size of the recent
+  final error and the match state. About 50 B of decoder, 10-14 % slower decoding.
+- `l2` (`--strong2`, inputs of 128 KB or more): the second layer's weights are picked by the previous byte (13 B of decoder).
+
+Net page bytes against 0.3.0 (decoder growth included, terser and zopfli on `PATH`, presets as shipped, no tuning):
+
+| input | default | `--strong` | `--strong2` |
+|---|---|---|---|
+| our unreleased 64k intro (JS + wasm, 310 KB) | -93 | -220 | -314 |
+| Set-A | -106 | -133 | -187 |
+| 0mix | -72 | -124 | -229 |
+| Decompress of Empty | -36 | -62 | -75 |
+
+Under 40 KB they are off: on Dante (37 KB) and `sardine.mjs` (23 KB) `fe` costs 0 to 20 B and `em`/`l2` 30 to 80 B. After
+`--tune` (one round) the gain is the same: on the 190-310 KB inputs the 0.3.0 tuner finds only 3 to 20 B over the shipped
+presets, the boosted tuned page is 106 to 344 B below the 0.3.0 page with `--strong2`; `--tune` also switches the options
+off where they do not pay. The js13k coder has `fe` as an option of its two-layer mixer (`mode: '2l'`, 1 means pure
+ensemble error: -0.9 to -2.9 % against the two-layer mixer without it, one extra expression in the decoder); the js13k tuner
+tries it, the default js13k model (`mode: 'sum'`) does not use it.
 
 ## Transforms
 

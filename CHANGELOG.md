@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0
+
+- New: boost stages for big mode, on by default for inputs of 40 KB and more (README "Boost stages"). `fe`: the first-layer
+  mixers train partly on the error of the second layer's output (all big models, no decode-time cost); `em` (`--strong`,
+  `--strong2`, 128 KB and more): a mixer picked by the recent final error; `l2` (`--strong2`, 128 KB and more): second-layer
+  weights picked by the previous byte. Net page bytes, decoder included: -36 to -314 B (0.1-0.5 %) on the 190-310 KB bench
+  inputs; `--strong`/`--strong2` decode 10-14 % slower with `em`.
+- Behaviour change: default, `--strong` and `--strong2` pages of 40 KB and more are no longer byte-identical to 0.3.0.
+  `--no-boost` (API `boost: false`) gives the 0.3.0 page; `.params.json` files from earlier versions still give the
+  0.3.0 model (the options are added to presets only, never to given params). Pages under 40 KB and js13k pages are unchanged.
+- New: `fe` for the js13k two-layer mixer (`mode: '2l'`) and a tuner move for it. Off in the default js13k model.
+- `--tune` can switch `fe`, `em` and `l2` on and off.
+- Tests: 91 (was 83): goldens for the new model, a break-it, size thresholds, round trips of every option in every big mode.
+
+
 ## 0.3.0
 
 - New: `--strong2`, a larger model for big inputs: checked context slots, word- and bracket-level contexts, grammar-selected

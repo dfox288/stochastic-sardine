@@ -2,7 +2,7 @@
 //   packBig(js, blobs, opts)  -> { page, params, sizes }      raw-size page (64k class), the big model (sardine.mjs)
 //   packJs13k(js, opts)       -> { page, zip, params, sizes } zip-measured page (js13k), the js13k model (sardine13k.mjs)
 //   decodeBigPage / decodeJs13kPage: node decoders that return what a browser would run
-import { packBytes, page as bigPage, headWithMeta, DEFAULT_PARAMS, STRONG_PARAMS, STRONG2_PARAMS, SPACE, SPACE2, onloadTail, hasTerser, hasZopfli } from './big.mjs';
+import { packBytes, boostFor, page as bigPage, headWithMeta, DEFAULT_PARAMS, STRONG_PARAMS, STRONG2_PARAMS, SPACE, SPACE2, onloadTail, hasTerser, hasZopfli } from './big.mjs';
 import { pack as pack13 } from './sardine13k.mjs';
 import { zipSegments } from './zip.mjs';
 import { tuneBig, tuneJs13k, JS13K_START } from './tune.mjs';
@@ -26,20 +26,22 @@ const sameBytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0
 /**
  * @param {Uint8Array|string} js
  * @param {Uint8Array[]} [blobs]  delivered as W0, W1, ... (Uint8Array globals) before the JS runs
- * @param {{ head?: string, params?: object, strong?: boolean, tune?: number|false, xform?: boolean, onload?: boolean, verify?: boolean, workers?: number, log?: Function }} [opts]
+ * @param {{ head?: string, params?: object, strong?: boolean, tune?: number|false, boost?: boolean, xform?: boolean, onload?: boolean, verify?: boolean, workers?: number, log?: Function }} [opts]
  * xform: byte-exact transforms (SVG path deltas, long strings moved behind the code), each kept only if the finished page gets smaller;
  *   the page then is never larger than without. Tuning, when asked for, runs after that choice. Big mode only.
  * strong: true = the stronger model (STRONG_PARAMS; `params` are laid over it): smaller pages, about 25 % slower to decode; 2 = strong 2
  *   (STRONG2_PARAMS): smaller again and slower again. Both use terser and
  *   zopfli when they are on PATH (sizes.tools says which); without them the page is a little larger.
  */
-export async function packBig(js, blobs = [], { head = '', params, strong = false, tune = false, onload = false, verify = true, workers, xform = false, log = () => {} } = {}) {
+export async function packBig(js, blobs = [], { head = '', params, strong = false, tune = false, onload = false, verify = true, workers, xform = false, boost = true, log = () => {} } = {}) {
+  const j = checkJs(js), bl = blobs.map((b) => Buffer.from(b));
+  // boost stages (big.mjs boostFor): added to the presets by input size; explicit params (a .params.json, the API) are used as given
+  const bo = boost ? boostFor(strong === 2 ? 2 : strong ? 1 : 0, j.length + bl.reduce((a, b) => a + b.length, 0)) : {};
   if (strong) {
-    params = { ...(strong === 2 ? STRONG2_PARAMS : STRONG_PARAMS), ...(params || {}) };
+    params = { ...(strong === 2 ? STRONG2_PARAMS : STRONG_PARAMS), ...bo, ...(params || {}) };
     if (!hasTerser) log('strong: terser is not on PATH; the decoder names are not mangled (about 50 B larger)');
     if (!hasZopfli) log('strong: zopfli is not on PATH; the decoder is deflated with zlib (about 45 B larger)');
-  }
-  const j = checkJs(js), bl = blobs.map((b) => Buffer.from(b));
+  } else if (!params) params = { ...DEFAULT_PARAMS, ...bo };
   if (/\bid\s*=\s*["']?[jk]\b/i.test(head)) throw new SardineError('the head must not use the element ids j or k (the page reads its data through them)');
   // transforms: the inverse is a model-coded part between the JS and the blobs. Each is tried on its own with a quick pack (no terser,
   // zopfli) and kept if it shrinks; the finished pages then decide, so the result is never larger than the plain page.

@@ -16,7 +16,7 @@ import { ransEncode } from './rans.mjs';
 export const num = (x) => { const a = String(x).replace(/^0\./, '.'), m = String(x).match(/^(\d+?)(0{3,})$/); return m ? m[1] + 'e' + m[2].length : a; };
 
 export const DEF = { sel: ['', '1', '2', '21', '3', '321', '4', '54', '7', '61', '851', '943'], cb: 22, mc: 4, mb: 10, lr: 1000,
-  q: 1, word: 0, match: 0, mcap: 15, apm: 0, ar: 50, br: 0, mx: [['0', 1]], mode: 'sum', lr2: 1000, w0: 0.3, boost: 0, dual: 0 };
+  q: 1, word: 0, match: 0, mcap: 15, apm: 0, ar: 50, br: 0, mx: [['0', 1]], mode: 'sum', lr2: 1000, w0: 0.3, boost: 0, dual: 0, fe: 0 };
 
 // The decoder body (probabilities in 17 bits: h = 2^17; rANS state in [2^22, 2^28), 6-bit digits).
 // mode 'dec': digits from the string I, output in o; mode 'enc': bits from Z, probabilities pushed to Y.
@@ -70,7 +70,7 @@ export function body(O, L, mode) {
   const cu = `p[f]+=(B*h/2-p[f]<<13)/((k[f]+=k[f]<${O.mc})+${num(1 / O.mb)})>>13` + (O.dual ? `,r[f]+=(B*h/2-r[f]<<13)/${O.dual}>>13` : '');
   if (one && !O.dual) s += `F.map((f,x)=>(${cu},W[x]+=y[x]*(B-t/h)${lr}))}}`;
   else if (one) s += `e=(B-t/h)${lr};F.map(f=>(${cu}));y.map((u,x)=>W[x]+=u*e)}}`;
-  else if (two) s += `F.map(f=>${cu});m.map((q,j)=>{e=(B-1/(1+Math.exp(-X[j])))${lr};y.map((u,x)=>W[q+x]+=u*e);V[j]+=X[j]*(B-t/h)/${num(O.lr2)}})}}`;
+  else if (two) s += `F.map(f=>${cu});m.map((q,j)=>{e=${O.fe ? `(B-(U=1/(1+Math.exp(-X[j])))+(U-1/(1+Math.exp(-S)))*${O.fe})` : '(B-1/(1+Math.exp(-X[j])))'}${lr};y.map((u,x)=>W[q+x]+=u*e);V[j]+=X[j]*(B-t/h)/${num(O.lr2)}})}}`;
   else if (!O.dual) s += `e=(B-t/h)${lr};F.map((f,x)=>(${cu},m.map(q=>W[q+x]+=y[x]*e)))}}`;
   else s += `e=(B-t/h)${lr};F.map(f=>(${cu}));y.map((u,x)=>m.map(q=>W[q+x]+=u*e))}}`;
   return s;
