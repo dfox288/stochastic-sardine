@@ -21,6 +21,9 @@ import { execFileSync } from 'node:child_process';
 import { ransEncode } from './rans.mjs';
 const NSYM = 254, ANS_BITS = 28;
 export const sym2byte = (d) => (d + 1 < 13 ? d + 1 : d + 2);   // 0..253 -> 1..12, 14..255
+// nul (research 2026-12-19): radix 255, digits written as bytes 0..12, 14..255. The HTML parser turns a NUL in a script body into U+FFFD, which the
+// loader's map already reads back as 0 (the deflated decoder relies on the same); only CR cannot be carried. Saves 1 - log 254 / log 255 = 0.07 %.
+const nsym = (O) => (O.nul ? 255 : NSYM);
 
 export const DEF = {
   sel: [0, 1, 3, 6, 7, 13, 26, 57, 98, 193, 209, 396], P: 17, mc: 3, mbc: 69, lr: 1000, lr2: 500, cb: 21,
@@ -34,6 +37,12 @@ export const DEF = {
 //   mixs  the mixer list: { n: weight sets, e: selector expression }; a fifth mixer with one weight set (e: '0') is the cm3x choice
 //   sb    per-weight-set learning-rate boost: [amount, decay] scales a set's step by 1 + amount / (1 + uses / decay)
 //   terse run terser over the generated decoder (when it is on PATH)
+// Strong-3 extras (research 2026-12-19/20; opt-in the same way, see STRONG3_PARAMS in big.mjs):
+//   x     skel, brk, wtk: contexts from parse state without the previous byte (see XA); "name-i,j" = a preset without its contexts i and j
+//   rn    { tb, r }: a run map per context: 2^tb slots hold the byte seen last in that context and how often in a row; while the bits so far
+//         agree with it, an adaptive map (rate 1/r) of (run length, the bit it predicts) is one more mixer input
+//   ue    skip a layer-1 weight update whose step is smaller than ue / lr (most bits are predicted well: nothing to learn, time saved)
+//   nul   radix-255 digits (see nsym)
 // Strong-2 extras (research 2026-12-18; opt-in the same way):
 //   x     more presets: decl, windir, mexp, popped, path, stmt, arg1 (see XA)
 //   ck    checked context slots: every slot keeps 8 more bits of its context hash; a slot that belongs to another context is not
@@ -65,13 +74,33 @@ export const XA = {
   stmt: { xs: 'let q1=0,qf=0,qr=1', xu: 'iw[c]||(Wd&&qr&&(qf=Wd,qr=0),(c==59||c==123||c==125)&&(q1=qf,qf=0,qr=1));', xc: ['H(q1,qf+Wd*31)+c1'] },
   // arg1: the first word inside the innermost bracket (the first argument) + the word that opened it
   arg1: { xs: 'let FA=[0]', xu: '(c==40||c==91||c==123)?FA[d]=0:iw[c]||Wd&&!FA[d]&&(FA[d]=Wd);', xc: ['H(FA[d],SW[d]+Wd*31)+c1'] },
+  // Strong 3 (research 2026-12-19/20). skel: contexts built from parse state WITHOUT the previous byte (every context above ends in it).
+  // Needs num4 (nt), stmt (qf), tok (ss) and the bracket parser. State, one tokenizer for all of it:
+  //   nn, nd  digits so far in the number and where its dot was     tl  length of the word so far
+  //   cm      2-bit classes of the last 12 bytes (other, digit, dot, letter)
+  //   pu      the last 3 non-word bytes (the punctuation skeleton: words and numbers skipped)
+  //   sk      the token skeleton: 6 bits per token (the newest lowest), a non-word byte as itself, a word as 1, a number as 2
+  skel: {
+    xs: 'let nn=0,nd=0,tl=0,cm=0,pu=0,sk=0',
+    xu: 'nt?(nn++,c==46&&(nd=nn)):(nn=nd=0);tl=iw[c]?tl+1:0;cm=cm<<2&16777215|(c>47&&c<58?1:c==46?2:iw[c]?3:0);' +
+      'iw[c]?iw[c2]||(sk=sk<<6|(c>47&&c<58?2:1)):(pu=pu<<8&16777215|c,sk=sk<<6^c);',
+    xc: ['H(nn*8+nd,SW[d]+SN[d]*31)', 'H(nn*8+nd,tl)', 'H(c2,SB[d])', 'H(ss,SW[d]+SN[d]*31)', 'H(SB[d],qf)', 'H(SW[d],pu)', 'H(cm,pu)', 'H(SB[d],sk&16777215)', 'H(SB[d],sk&4095)',
+      'H(tl,sk>>6&4095)'],   // the two tokens before this one + how long this word is
+  },
+  // wtk (needs skel): the word so far + the token before it (max variant)
+  wtk: { xc: ['H(Wd,sk>>6&63)'] },
+  // brk (needs skel): context 0 = the skeleton symbols since the innermost bracket opened (KB[d], kept per depth, so it resumes after an inner
+  // bracket closes) + the token being typed + the word that opened the bracket: where we are inside this call's argument list.
+  // Context 1 = the same since the statement began (ks). "brk-1" is the bracket context alone.
+  brk: { xs: 'let KB=[0],ks=0', xu: 'iw[c]&&iw[c2]||(KB[d]=H(KB[d]|0,a=sk>>6&63),ks=H(ks,a));(c==40||c==91||c==123)&&(KB[d]=0);(c==59||c==123||c==125)&&(ks=0);',
+    xc: ['H(H(KB[d]|0,sk&63),SW[d])', 'H(H(ks,sk&63),SW[d])'] },
 };
 function expandX(O) {
   if (!O.x?.length) return O;
   const o = { ...O };
-  if (O.x.some((nm) => JSON.stringify(XA[nm] || '').includes('H('))) o.xs = [o.xs, 'let H=(a,b)=>Math.imul(Math.imul(a,0x9E3779B1)+b,0x2545F491)'].filter(Boolean).join(';');
-  for (const nm of O.x) {
-    const X = XA[nm];
+  if (O.x.some((nm) => JSON.stringify(XA[nm.split('-')[0]] || '').includes('H('))) o.xs = [o.xs, 'let H=(a,b)=>Math.imul(Math.imul(a,0x9E3779B1)+b,0x2545F491)'].filter(Boolean).join(';');
+  for (const nm0 of O.x) {
+    const [nm, cut] = nm0.split('-'), X = XA[nm] && cut ? { ...XA[nm], xc: XA[nm].xc.filter((e, i) => !cut.split(',').includes(String(i))) } : XA[nm];   // "skel-2,3": the preset without its contexts 2 and 3
     if (!X) throw new Error(`sardine: unknown context preset ${JSON.stringify(nm)} (known: ${Object.keys(XA).join(', ')})`);
     o.xs = [o.xs, X.xs].filter(Boolean).join(';'); o.xu = (o.xu || '') + (X.xu || ''); o.xc = [...(o.xc || []), ...(X.xc || [])];
     o.xp = (o.xp || '') + (X.xp || ''); o.xi = [...(o.xi || []), ...(X.xi || [])];   // research hooks: per byte, and extra mixer inputs per bit
@@ -83,7 +112,7 @@ function expandX(O) {
 export function body(O, L, mode) {
   O = expandX({ ...DEF, ...O });
   const P = O.P, t = 2 ** (P + 1), ns = O.sel.length, ng = O.gram ? 3 : 0, ni = O.ind ? 2 : 0, nx = (O.stw ? 1 : 0) + (O.tok ? 1 : 0), nxc = (O.xc || []).length, nh = ns + ng + ni + nx + nxc, n = nh + 2, nd = nh + 1;
-  const NXI = (O.xi || []).length, NIN = n + (O.dual ? nd : 0) + (O.hist ? nd : 0) + (O.m2 ? 1 : 0) + (O.lin ? nh : 0) + NXI;
+  const NXI = (O.xi || []).length, NIN = n + (O.dual ? nd : 0) + (O.hist ? nd : 0) + (O.m2 ? 1 : 0) + (O.lin ? nh : 0) + (O.rn ? nh : 0) + NXI;
   const sels = O.sel.map((sel) => { const b = []; for (let j = 0; (1 << j) <= sel; ++j) if (sel >> j & 1) b.push(j + 1); return b.reverse(); });
   const MASK = (1 << O.cb) - 1, NT = n << O.cb;
   if (O.pk && P !== 16) throw new Error('sardine: packed slots (pk) need P = 16');
@@ -104,6 +133,7 @@ export function body(O, L, mode) {
     (O.gram ? `SB=[0],SW=[0],SN=[0],d=0,` : '') + (O.ind ? `t1=new Uint16Array(256),t2=new Uint16Array(65536),` : '') + (O.stw ? `f=0,fr=1,` : '') + (O.tok ? `ps=0,ss=0,` : '') +
     `iw=new Uint8Array(256).map((a,i)=>/\\w/.test(String.fromCharCode(i))),` +
     `A1=new Float32Array(${256 * 33}).map((a,i)=>1/(1+Math.exp(8-i%33/2))),A2=new Float32Array(${65536 * 33}).map((a,i)=>1/(1+Math.exp(8-i%33/2))),` +
+    (O.rn ? `RT=new Uint16Array(${nh}<<${O.rn.tb}),RX=new Int32Array(${nh}),RQ=new Int32Array(${nh}),rm=new Float64Array(${nh * 32}).fill(.5),` : '') +
     `SL=${JSON.stringify(sels)};` + (O.xs ? O.xs + ';' : '') + (O.sb ? `let Sc=new Float64Array(${NSET});` : '');
   s += `for(l=0;l<${L};l++){c1=l?o[l-1]:0;c2=l>1?o[l-2]:0;`;
   if (O.match.rec) s += `if(l){c=c1;Q&&(o[Q++]==c?G++:(G>${O.match.rec[0]}&&(Rb=${O.match.rec[1]}),G=Rb-->0?1:(Q=0)));h=h*${1 << O.match.sh}+c&${(1 << O.match.hb) - 1};G<2&&Hm[h]&&(Q=Hm[h],G=1);Hm[h]=l;`;
@@ -126,10 +156,12 @@ export function body(O, L, mode) {
   if (O.tok) s += `C[${xi++}]=Math.imul(Math.imul(ps,0x2545F491)+Wd*7+ss,0x9E3779B1)+37;`;
   (O.xc || []).forEach((e) => { s += `C[${xi++}]=${e};`; });
   if (O.xp) s += O.xp;
+  // rn: note the byte just coded in each context's run slot (same byte again: one more; another byte: start at 1), then find this byte's slots
+  if (O.rn) s += `for(i=0;i<${nh};i++)a=RX[i],q=RT[a],RT[a]=(q&255)==c1?q+(q<3840)*256:c1+256,RX[i]=(Math.imul(C[i],0x9E3779B1)>>>${32 - O.rn.tb})+(i<<${O.rn.tb});`;
   s += `bo=${O.boost ? `(1+${O.boost[0]}*Math.exp(-l/${O.boost[1]}))/${O.lr}` : `1/${O.lr}`};`;
   s += `for(v=1;v<256;){Cz=Math.clz32(v);Mv=(E>>Cz-23)==v&&G;`;
   // renormalise the rANS state before each bit
-  if (mode === 'dec') s += `for(;T<${1 << (ANS_BITS - 8)};)T=T*${NSYM}+I[R++];`;
+  if (mode === 'dec') s += `for(;T<${1 << (ANS_BITS - 8)};)T=T*${nsym(O)}+I[R++];`;
   // pk (packed slots): one 8-byte record per slot (p, p2 as Uint16; k, k2, history, check as bytes), so a slot costs one cache line, not six.
   // F[i] is then the Uint16 index of p; the model's arithmetic is the same. Little-endian typed arrays (every browser platform).
   if (O.pk && O.ck) s += `for(i=0;i<${nh};i++)x=C[i]*997+v,a=(${MASK}&x)+(i<<${O.cb})<<3,y=x>>>${O.cb}&255,K[a+7]!=y&&(c=a^37280,K[c+7]==y?a=c:(K[c+4]<K[a+4]&&(a=c),` +
@@ -145,7 +177,9 @@ export function body(O, L, mode) {
   if (O.dual) { s += `for(i=0;i<${nd};i++)s[${off}+i]=TS[${O.pk ? `D[F[i<${nh}?i:${nh + 1}]+1]` : `p2[F[i<${nh}?i:${nh + 1}]]`}];`; off += nd; }
   if (O.hist) { s += `for(i=0;i<${nd};i++)q=X[i]=i*256+${O.pk ? `K[F[i<${nh}?i:${nh + 1}]*2+6]` : `hb[F[i<${nh}?i:${nh + 1}]]`},s[${off}+i]=TS[sm[q]*65535.99|0];`; off += nd; }
   if (O.m2) { s += `M2i=(E2>>Cz-23)==v&&G2?(G2>${O.m2.cap}?${O.m2.cap}:G2)*2+(E2>>Cz-24&1)+1:0;a=pm[M2i];s[${off}]=Math.log((a+1e-4)/(1.0001-a));`; off++; }
-  if (O.lin) s += `for(i=0;i<${nh};i++)s[${off}+i]=(${pA}[F[i]]/${1 << P}-.5)*${O.lin};`;
+  if (O.lin) { s += `for(i=0;i<${nh};i++)s[${off}+i]=(${pA}[F[i]]/${1 << P}-.5)*${O.lin};`; off += nh; }
+  // rn input: while the bits so far agree with the run byte, an adaptive map of (run length, the bit it predicts); else the map's cell 0
+  if (O.rn) { s += `for(i=0;i<${nh};i++)q=RT[RX[i]],q=RQ[i]=i*32+(((q&255|256)>>Cz-23)==v?(q>>7&30)+(q>>Cz-24&1):0),s[${off}+i]=TS[rm[q]*65535.99|0];`; off += nh; }
   (O.xi || []).forEach((e, q) => { s += e.replaceAll('@', String(NIN - NXI + q)); });
   // mixers
   s += `z=Mv?(G>3)+1:0;` + (O.mixs ? MX.map((m, q) => `mb[${q}]=(${OFF[q] ? OFF[q] + '+' : ''}(${m.e}))*${NIN};`).join('') :
@@ -159,7 +193,7 @@ export function body(O, L, mode) {
   s += `A1[a]+=(B-A1[a])*(1-x)/${A.r1};A1[a+1]+=(B-A1[a+1])*x/${A.r1};A2[c]+=(B-A2[c])*(1-x)/${A.r2};A2[c+1]+=(B-A2[c+1])*x/${A.r2};`;
   if (O.em) s += `Er+=(Math.abs(B-U/${t})-Er)*.05;`;
   // updates: layer 1 against each mixer's own output, layer 2 against the mixed probability
-  s += `for(y=B-S/${t},q=0;q<${NM};q++){for(x=${O.fe ? `((B-(j=1/(1+Math.exp(-mo[q]))))+(j-S/${t})*${O.fe})` : '(B-1/(1+Math.exp(-mo[q])))'}*bo${O.sb ? `*(1+${O.sb[0]}/(1+(Sc[mb[q]/${NIN}]=Sc[mb[q]/${NIN}]+1)/${O.sb[1]}))` : ''},a=mb[q],i=0;i<${NIN};i++)Wt[a+i]+=s[i]*x;Wm[${O.l2 ? 'Mw+' : ''}q]+=mo[q]*y/${O.lr2}}`;
+  s += `for(y=B-S/${t},q=0;q<${NM};q++){for(x=${O.fe ? `((B-(j=1/(1+Math.exp(-mo[q]))))+(j-S/${t})*${O.fe})` : '(B-1/(1+Math.exp(-mo[q])))'}*bo${O.sb ? `*(1+${O.sb[0]}/(1+(Sc[mb[q]/${NIN}]=Sc[mb[q]/${NIN}]+1)/${O.sb[1]}))` : ''},a=mb[q],i=${O.ue ? `x*x<${+((O.ue / O.lr) ** 2).toPrecision(2)}?${NIN}:0` : 0};i<${NIN};i++)Wt[a+i]+=s[i]*x;Wm[${O.l2 ? 'Mw+' : ''}q]+=mo[q]*y/${O.lr2}}`;
   if (O.pk) {
     s += `for(i=0;i<${n};i++)a=F[i],c=a*2+4,D[a]+=(B*65536-D[a]<<13)/((K[c]+=K[c]<${O.mc})+1/${O.mbc})>>13;`;
     if (O.dual) s += `for(i=0;i<${nd};i++)a=F[i<${nh}?i:${nh + 1}]+1,c=a*2+3,D[a]+=(B*65536-D[a])/((K[c]+=K[c]<${O.dual})+1.5)|0;`;
@@ -170,6 +204,7 @@ export function body(O, L, mode) {
   if (O.hist) s += `for(i=0;i<${nd};i++)a=F[i<${nh}?i:${nh + 1}],q=X[i],sm[q]+=(B-sm[q])/((sn[q]+=sn[q]<${O.hist})+.5),q=hb[a],q=q?q*2+B:2+B,hb[a]=q>255?q&127|128:q;`;
   }
   if (O.m2) s += `pm[M2i]+=(B-pm[M2i])/((km[M2i]+=km[M2i]<255)+.5);`;
+  if (O.rn) s += `for(i=0;i<${nh};i++)q=RQ[i],rm[q]+=(B-rm[q])/${O.rn.r};`;
   s += `v=v*2+B}o[l]=v-256}`;
   return s;
 }
@@ -180,7 +215,7 @@ export function encode(bytes, O) {
   new Function('Z', 'Y', body(O, bytes.length, 'enc'))(bytes, Y);
   const bits = new Uint8Array(bytes.length * 8);
   for (let i = 0, b = 0; i < bytes.length; i++) for (let j = 7; j >= 0; j--) bits[b++] = (bytes[i] >> j) & 1;
-  return Buffer.from(ransEncode(bits, Y, { radix: NSYM, scaleBits: O.P + 1 }).map(sym2byte));
+  return Buffer.from(ransEncode(bits, Y, { radix: nsym(O), scaleBits: O.P + 1 }).map(O.nul ? (d) => (d < 13 ? d : d + 1) : sym2byte));
 }
 
 // the decoder program (deflated into the page): base-254 digits from #j through M (built by the loader), then the parts
@@ -190,7 +225,7 @@ export function decoderJS(O, lens, tail = '(0,eval)(J)', xf = false) {
   const L = lens.reduce((a, b) => a + b, 0);
   const b = body(O, L, 'dec');
   if (/\b(W\d|J)\b/.test(b)) throw new Error('sardine: the decoder body declares a name the page exports (W<n> or J)');
-  let s = `I=[...j.text].map(c=>M[c]-(M[c]>13)-1);(()=>{${b}`;
+  let s = `I=[...j.text].map(c=>M[c]-(M[c]>13)${O?.nul ? '' : '-1'});(()=>{${b}`;
   let off = 0;
   lens.forEach((len, i) => {
     if (!i) s += `J=new TextDecoder().decode(o.subarray(0,${len}));`;

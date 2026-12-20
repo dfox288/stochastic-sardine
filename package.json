@@ -1,6 +1,6 @@
 {
   "name": "stochastic-sardine",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "A context-mixing packer for JavaScript intros: one JS file (+ binary blobs) in, one self-unpacking HTML page out. 64k and js13k modes.",
   "keywords": ["demoscene", "packer", "compression", "context-mixing", "js13k", "64k", "intro", "rans"],
   "license": "MIT",

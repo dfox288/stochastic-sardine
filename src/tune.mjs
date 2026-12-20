@@ -16,8 +16,9 @@ export async function tuneBig(bytes, lens, base, { rounds = 2, workers, log = ()
     log(`tune: start ${bestSize}`);
     for (let r = 0; r < rounds; r++) {
       let any = false;
-      for (const [p, cands] of Object.entries(space)) {
-        const cur = get(best, p);
+      for (const [p, cs0] of Object.entries(space)) {
+        if (p.includes('.') && typeof get(best, p.slice(0, p.lastIndexOf('.'))) !== 'object') continue;   // the option this one belongs to was dropped
+        const cur = get(best, p), cands = typeof cs0 === 'function' ? cs0(best) : cs0;   // a function: candidates that depend on the current best (drop-one lists)
         const cs = cands.filter((c) => JSON.stringify(c) !== JSON.stringify(cur));
         const sizes = await Promise.all(cs.map((c) => pool.score(set(best, p, c))));
         let bi = -1;

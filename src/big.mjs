@@ -6,7 +6,7 @@
 //   LOADER   ~250 B: builds the char -> byte map, inflates DECODER with DecompressionStream, evals it
 // The decoder rebuilds the input bytes, decodes the JS part as UTF-8 into the global J and runs it with an indirect (global)
 // eval. Blob i is a Uint8Array in the global W<i> (W0, W1, ...) before the JS runs.
-import { DEF, encode, decoderJS, deflateClean, deflateBlocks, loader, hasTerser, hasZopfli } from './sardine.mjs';
+import { DEF, XA, encode, decoderJS, deflateClean, deflateBlocks, loader, hasTerser, hasZopfli } from './sardine.mjs';
 
 export { hasTerser, hasZopfli };
 
@@ -45,6 +45,58 @@ const drop = (a, x) => a.filter((y) => y !== x);
 export const SPACE2 = {
   ck: [0, 1], 'match.rec': [0, [2, 8]],
   x: STRONG2_PARAMS.x.slice(1).map((nm) => drop(STRONG2_PARAMS.x, nm)),
+};
+
+// Strong 3 (--strong3, opt-in; research 2026-12-19/20, three lanes and a combine round). On top of strong 2:
+//   skel, brk, stm  contexts from parse state without the previous byte (token skeleton, number shape, call and argument slot, what has been
+//                   typed since the bracket / statement opened), see XA in sardine.mjs
+//   rn              a run map per context (paq8px ContextMap2): the byte seen last in each context and how often in a row, as one more mixer input
+//   mixs            selectors searched per mixer: token state in place of the previous byte and of the grammar bits, the last two skeleton
+//                   symbols x partial byte, the last two punctuation bytes, the short match model's expected byte
+//   ue              a weight set whose step is under ue / lr is not updated: about 18 % less decode time, and slightly smaller
+//   nul             rANS digits in radix 255 (NUL bytes in the page, read back through the U+FFFD entry of the loader's map): -0.07 %
+//   out             the linear inputs (lin), the layer-2 weight sets (l2), match recovery, three of the sparse contexts
+// Tuned on our unreleased 64k intro (287 KB) with the selector and drop moves of SPACE3; the same parameters on Set-A, 0mix and Decompress of
+// Empty are 3.5 to 5.8 % under strong 2 + boost. Decoding is about 40 % slower than strong 2 and takes about 150 MB more (see the README).
+// SEL3: the selector candidates --tune tries for each mixer (a selector may read any state of the strong-3 presets).
+export const SEL3 = {
+  o1: { n: 768, e: 'z*256+c1' }, v: { n: 256, e: 'v' }, o2: { n: 1024, e: '(c2*31+c1)*7&1023' },
+  gram: { n: 2048, e: `(${GRAM_BITS})*8+Cz-24` }, call: { n: 4096, e: '(H(SW[d],0)>>>24)*16+(SN[d]<3?SN[d]:3)*4+!!nt*2+!!Wd' },
+  tok: { n: 768, e: 'z*256+(sk&63)*4+(tl<3?tl:3)' }, vtok: { n: 2048, e: 'v*8+(nt?4+(nn<3?nn:3):tl<3?tl:3)' },
+  pu: { n: 4096, e: 'H(pu&65535,SB[d])>>>20' }, sk2v: { n: 32768, e: '(H(sk&4095,0)>>>25)*256+v' }, skv: { n: 16384, e: '(sk&63)*256+v' },
+  m2x: { n: 512, e: '(G2?256:0)+(E2&255)' }, mx: { n: 512, e: '(Mv?256:0)+(E&255)' },
+  c2v: { n: 32768, e: '(c2&127)*256+v' }, c3v: { n: 32768, e: '(o[l-3]&127)*256+v' }, nib3: { n: 4096, e: '(c1>>4)*256+(c2>>4)*16+(o[l-3]>>4)' },
+  c2: { n: 256, e: 'c2' }, c3: { n: 256, e: 'o[l-3]|0' }, pu1v: { n: 32768, e: '(pu&127)*256+v' }, sk3: { n: 4096, e: 'H(sk&262143,0)>>>20' },
+  word: { n: 4093, e: '(Wd>>>0)%4093' }, callw: { n: 1021, e: '(SW[d]>>>0)%1021' }, kb: { n: 4096, e: 'H(KB[d]|0,sk&63)>>>20' },
+  depth: { n: 256, e: '(d<15?d:15)*16+(SN[d]<15?SN[d]:15)' }, skip23: { n: 2048, e: '(o[l-3]*31+c2)*7&2047' },
+};
+export const STRONG3_PARAMS = Object.freeze({
+  ...STRONG2_PARAMS, lr: 650, lr2: 4500, mc: 96, hist: 255, apm: { r1: 160, r2: 40, w: 1 }, sb: [3, 500], match: { hb: 22, sh: 2, cap: 3 }, lin: 0,
+  fe: 0.8, em: 1, ue: 0.02, nul: 1, sel: [0, 1, 3, 6, 7, 13, 26, 57, 98, 136, 209, 356, 387],
+  x: [...STRONG2_PARAMS.x, 'skel', 'brk'], rn: { tb: 18, r: 60 },
+  mixs: [SEL3.o1, SEL3.vtok, SEL3.nib3, SEL3.sk2v, SEL3.callw, SEL3.pu, SEL3.c2, SEL3.c3v],
+});
+// Strong 3 by input size (packBig, unless boost: false): what a smaller input does not earn back in decoder bytes is left out. Measured on cuts
+// of Set-A and 0mix and on a js13k entry (net page bytes): the run map (~120 B of decoder) pays from about 96 KB; the bracket history (brk)
+// and the error mixer (em) from about 128 KB. What is left below 96 KB (skel, the selectors, nul) is 2.5 to 4 % smaller than strong 2 from
+// 37 KB up and about equal to it at 16 to 24 KB.
+export function strong3For(n) {
+  const P = { ...STRONG3_PARAMS };
+  if (n < 131072) { delete P.em; P.x = P.x.filter((x) => x !== 'brk'); }
+  if (n < 98304) delete P.rn;
+  return P;
+}
+// --tune on a strong-3 model: the numeric space, the selector of each mixer (SEL3), and drop-one moves over presets, single contexts of
+// skel and sparse contexts (candidates follow the current best, so one round can drop one of each and the next round another)
+const dropCtx = (x, nm) => { const i = x.findIndex((y) => y.split('-')[0] === nm); if (i < 0) return []; const [, cut = ''] = x[i].split('-'), gone = cut ? cut.split(',') : [];
+  return XA[nm].xc.map((e, j) => j).filter((j) => !gone.includes(String(j))).map((j) => x.map((y, k) => (k === i ? `${nm}-${[...gone, j].join(',')}` : y))); };
+export const SPACE3 = {
+  lr: [450, 550, 650, 800], lr2: [1500, 2200, 3200, 4500], mc: [48, 96, 160, 255], mbc: [20, 30, 45], hist: [180, 255, 400, 600], dual: [100, 150, 220],
+  'apm.r1': [96, 160, 240, 360], 'apm.r2': [24, 40, 64, 96], 'match.cap': [3, 5, 8], 'm2.cap': [15, 19, 27], fe: [0.6, 0.7, 0.8, 0.9], sb: [[3, 1000], [2, 1000], [4, 1000], [3, 2000], [3, 500]],
+  'rn.r': [60, 100, 160, 250], 'rn.tb': [16, 18], ue: [0, 0.02, 0.03, 0.05], rn: [0], lin: [0, 4], l2: [0, 1], em: [0, 1], ck: [0, 1], 'match.rec': [0, [2, 8]], stw: [0, 1], ind: [0, 1],
+  ...Object.fromEntries(STRONG3_PARAMS.mixs.map((m, i) => [`mixs.${i}`, Object.values(SEL3)])),
+  x: (O) => [...['decl', 'windir', 'mexp', 'popped', 'path', 'arg1', 'wtk'].filter((nm) => O.x.includes(nm)).map((nm) => drop(O.x, nm)), ...dropCtx(O.x, 'skel'), ...dropCtx(O.x, 'brk'), ...dropCtx(O.x, 'num4')],
+  sel: (O) => O.sel.map((v) => drop(O.sel, v)),
 };
 
 // Boost stages (research 2026-12-19, options of the coder; packBig adds them to the presets by input size, see README "Boost stages"):

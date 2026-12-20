@@ -25,6 +25,9 @@ options
   --strong2          big mode: strong plus word- and bracket-level contexts, checked context slots and grammar-selected mixers:
                      1.6-4 % smaller than --strong on 190-290 KB inputs, about 25 % slower to decode than --strong, ~590 MB while
                      decoding. Loses on inputs under ~70 KB.
+  --strong3          big mode: strong 2 plus parse-state contexts without the previous byte, a run map per context and searched mixer
+                     selectors: 3.5-5.8 % smaller than --strong2 on 190-290 KB inputs, about 40 % slower to decode, ~150 MB more while
+                     decoding. Cut down by input size (no run map under 96 KB); about equal to --strong2 under 30 KB.
   --xform            big mode: byte-exact transforms, each kept only if the page gets smaller (never larger): SVG path
                      coordinates as deltas, long strings moved behind the code. Helps inputs with SVG paths; costs 2-3 extra packs.
   --onload           big mode: the JS runs after the page has loaded, so a window.onload it assigns would never fire;
@@ -66,6 +69,7 @@ function parse(argv) {
     else if (x === '--xform') a.xform = true;
     else if (x === '--strong') a.strong = true;
     else if (x === '--strong2') a.strong = 2;
+    else if (x === '--strong3') a.strong = 3;
     else if (x === '--no-boost') a.boost = false;
     else if (x === '--no-verify') a.verify = false;
     else if (x === '-q' || x === '--quiet') a.quiet = true;

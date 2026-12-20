@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0
+
+- New: `--strong3` (API `packBig(js, blobs, { strong: 3 })`), strong 2 with parse-state contexts without the previous byte, a
+  bracket and statement history, a run map per context (inputs of 96 KB and more), searched mixer selectors, skipping of tiny
+  mixer updates and rANS radix 255. Against the 0.4.0 default: 1-10 % smaller pages (8-10 % on 230-290 KB inputs), about
+  2.3x the decode time, about 150 MB more than `--strong2` while decoding. Details in docs/models.md.
+- Unchanged: the default model, `--strong`, `--strong2` and js13k mode give the same pages as 0.4.0 (goldens pin them).
+- `bench/run.mjs --strong3`.
+- README cut to the essentials; the per-model detail, older benchmarks and full credits moved to docs/models.md.
+- Tests: 10 new strong 3 tests (goldens, round trips, size gate).
+
 ## 0.4.0
 
 - New: boost stages for big mode, on by default for inputs of 40 KB and more (README "Boost stages"). `fe`: the first-layer
