@@ -7,7 +7,7 @@
   "type": "module",
   "bin": { "sardine": "bin/sardine.mjs" },
   "exports": { ".": "./src/index.mjs" },
-  "files": ["bin/", "src/", "README.md", "LICENSE"],
+  "files": ["bin/", "src/", "docs/", "README.md", "LICENSE"],
   "engines": { "node": ">=20" },
   "scripts": {
     "test": "node --test \"test/*.test.mjs\""
