@@ -8,7 +8,9 @@ import { zipSegments } from './zip.mjs';
 import { tuneBig, tuneJs13k, JS13K_START } from './tune.mjs';
 import { decodeBigPage, decodeJs13kPage } from './decode.mjs';
 import { forward as xfForward } from './xform.mjs';
+import { searchNames, renameWith } from './search.mjs';
 
+export { searchNames, renameWith };
 export { decodeBigPage, decodeJs13kPage, DEFAULT_PARAMS, STRONG_PARAMS, STRONG2_PARAMS, STRONG3_PARAMS, JS13K_START };
 
 export class SardineError extends Error {}
@@ -33,8 +35,9 @@ const sameBytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0
  *   (STRONG2_PARAMS): smaller again and slower again; 3 = strong 3 (STRONG3_PARAMS, cut down for small inputs). All use terser and
  *   zopfli when they are on PATH (sizes.tools says which); without them the page is a little larger.
  */
-export async function packBig(js, blobs = [], { head = '', params, strong = false, tune = false, onload = false, verify = true, workers, xform = false, boost = true, log = () => {} } = {}) {
-  const j = checkJs(js), bl = blobs.map((b) => Buffer.from(b));
+export async function packBig(js, blobs = [], { head = '', params, strong = false, tune = false, onload = false, verify = true, workers, xform = false, boost = true, search = false, names, log = () => {} } = {}) {
+  let j = checkJs(js);
+  const bl = blobs.map((b) => Buffer.from(b));
   // boost stages (big.mjs boostFor): added to the presets by input size; explicit params (a .params.json, the API) are used as given
   const nIn = j.length + bl.reduce((a, b) => a + b.length, 0), bo = boost && strong !== 3 ? boostFor(strong === 2 ? 2 : strong ? 1 : 0, nIn) : {};
   if (strong) {
@@ -44,6 +47,17 @@ export async function packBig(js, blobs = [], { head = '', params, strong = fals
     if (!hasZopfli) log('strong: zopfli is not on PATH; the decoder is deflated with zlib (about 45 B larger)');
   } else if (!params) params = { ...DEFAULT_PARAMS, ...bo };
   if (/\bid\s*=\s*["']?[jk]\b/i.test(head)) throw new SardineError('the head must not use the element ids j or k (the page reads its data through them)');
+  // names (--search / --names): a bijection of the short names, chosen by the coder's own size (names.mjs, search.mjs); the page then carries
+  // the renamed program, which has the same structure (checked) and decodes to the renamed text
+  let nameMap = null, nameSearch = null, jOrig = null;
+  const headWords = [...new Set(head.match(/[A-Za-z_$][\w$]*/g) || [])];   // words of the HTML head may read a global by name
+  if (names && search) throw new SardineError('names and search together: a stored map and a new search do not compose; use one');
+  if (names) { const r = await renameWith(j, names, { extraWords: headWords }); j = r.js; nameMap = r.map; }
+  if (search) {
+    const r = await searchNames(j, { params, rounds: search === true ? 20 : search, workers, log, nBytes: nIn, extraWords: headWords });
+    nameSearch = { before: r.before, after: r.after, rounds: r.rounds, ms: r.ms, moved: Object.keys(r.map.js || {}).length + Object.keys(r.map.glsl || {}).length };
+    if (r.after < r.before) { jOrig = j; j = r.js; nameMap = r.map; }
+  }
   // transforms: the inverse is a model-coded part between the JS and the blobs. Each is tried on its own with a quick pack (no terser,
   // zopfli) and kept if it shrinks; the finished pages then decide, so the result is never larger than the plain page.
   const build = (which, quick = false) => {
@@ -68,6 +82,14 @@ export async function packBig(js, blobs = [], { head = '', params, strong = fals
     const plain = build(null);
     if (bigPage(head, plain.r).length <= bigPage(head, fin.r).length) { fin = plain; log('xform: the plain page is not larger; no transform kept'); }
   }
+  if (jOrig) {
+    // the search scored the coded bytes; the page also carries the decoder, which holds the part lengths (a renamed text can be a byte longer or
+    // shorter) and whose deflate stream is shifted to avoid CR: a few bytes either way. The page must not end up larger than without names.
+    const renamed = j; j = jOrig;
+    const plain = build(which);
+    j = renamed;
+    if (bigPage(head, plain.r).length <= bigPage(head, fin.r).length) { fin = plain; j = jOrig; nameMap = null; nameSearch.kept = false; log('names: the plain page is not larger; the renaming is not kept'); }
+  }
   const { X, xf, bytes, lens, r: r0 } = fin;
   let r = r0, pg = bigPage(head, r);
   const sizes = { input: j.length + bl.reduce((a, b) => a + b.length, 0), page: pg.length, untuned: pg.length };
@@ -86,7 +108,8 @@ export async function packBig(js, blobs = [], { head = '', params, strong = fals
     if (d.tail !== '(0,eval)(J)' + (onload ? onloadTail : '')) throw new SardineError('verify: unexpected decoder tail');
     sizes.decodeMs = d.ms;
   }
-  return { page: pg, params: r.O, sizes };
+  if (nameSearch) sizes.names = nameSearch;
+  return { page: pg, params: r.O, sizes, names: nameMap };
 }
 
 /**

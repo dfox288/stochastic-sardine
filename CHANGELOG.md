@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - Loader length lottery (strong 2 and strong 3, `kb` pages): the deflated decoder text holds the JS length, and its stream needs
   CR-free page bytes. One shift for the whole stream (3 B) exists for about 3 % of lengths; the rest paid a per-block table, about
@@ -10,6 +10,10 @@
   over 61 consecutive lengths: mean decoder+loader cost 3011 -> 3005 B, worst 3013 -> 3008 B (a lucky single shift is 2992).
   Pages with the old table form (`[..][i>>sh]`) still decode (`decodeBigPage`).
 - `bench/loader-sweep.mjs`; tests in `test/loader.test.mjs`.
+- Experimental: `--search [n]` (API `packBig(js, blobs, { search: n })`) searches a bijection of the short names (JS names via terser's scope
+  analysis, GLSL names in shader strings) by the coder's own size; `--names <file>` applies a stored map. Structure-checked, never larger than
+  the page without it. 20 rounds on the bench inputs (strong 3, 10 threads): 0 to 0.08 % smaller pages, 5-8 minutes per 200-300 KB input.
+  Details and limits in docs/names.md; `bench/search.mjs`; tests in test/names.test.mjs.
 
 ## 0.5.0
 

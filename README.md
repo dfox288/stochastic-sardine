@@ -34,6 +34,7 @@ Not on npm yet: from a checkout run `node bin/sardine.mjs` (or `npm link`). API:
 | `--tune [n]` | search the model options on this input (minutes); writes `<out>.params.json` |
 | `--params <file>` | start from a saved `.params.json` |
 | `--xform` | byte-exact transforms (SVG path deltas, long strings moved), kept only if the page gets smaller |
+| `--search [n]`, `--names <file>` | experimental: search a renaming of the short names (JS and GLSL) by the coder's own size, n rounds; apply a stored map. 0.03-0.08 % on the bench, see docs/names.md |
 | `--onload` | call `window.onload` if your JS assigned one (your JS runs after the page has loaded) |
 | `--zip <file>` | js13k mode: also write the submission zip |
 | `--no-boost` | big mode without the boost stages, as 0.3.0 packed it |
