@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Experimental: `--search [n]` (API `packBig(js, blobs, { search: n })`) searches a bijection of the short names (JS names via terser's scope
+  analysis, GLSL names in shader strings) by the coder's own size; `--names <file>` applies a stored map. Structure-checked, never larger than
+  the page without it. 20 rounds on the bench inputs (strong 3, 10 threads): 0 to 0.08 % smaller pages, 5-8 minutes per 200-300 KB input.
+  Details and limits in docs/names.md; `bench/search.mjs`; tests in test/names.test.mjs.
+
 ## 0.5.0
 
 - New: `--strong3` (API `packBig(js, blobs, { strong: 3 })`), strong 2 with parse-state contexts without the previous byte, a
