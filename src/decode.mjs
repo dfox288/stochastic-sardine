@@ -15,12 +15,17 @@ export function decodeBigPage(pg) {
   const a = s.indexOf(A) + A.length, b = s.indexOf(B, a), c = b + B.length, e = s.indexOf(C, c);
   if (a < A.length || b < 0 || e < 0) throw new Error('decode: not a big-mode Sardine page');
   const loader = s.slice(e + C.length, s.lastIndexOf('</script>'));
-  const kb = loader.match(/M\[c\]\+\[([\d,]+)\]\[i>>(\d+)\]/);   // strong 2: one shift per block of 2^sh bytes
-  const K = +(loader.match(/M\[c\]\+(\d+)/)?.[1] || 0), KB = kb && kb[1].split(',').map(Number), M = charMap();
+  // strong 2: a shift per class of positions. The loader's counter b starts at 256, so the class of stream byte p is a function of 256 + p:
+  // `[A,B,C][b++>>10]` (blocks), `[A,B,C][b++%3]` (interleaved), or for two classes `(b++>>11?B:A)` / `(b++&1?B:A)`. Releases up to 0.5.0 wrote
+  // `(c,i)=>M[c]+[A,B,C][i>>sh]` with the position itself.
+  const cm = loader.match(/M\[c\]\+\[([\d,]+)\]\[(i|b\+\+)(>>|%|&)(\d+)\]/), c2 = loader.match(/M\[c\]\+\(b\+\+(>>|&)(\d+)\?(\d+):(\d+)\)/);
+  const tab = c2 ? [+c2[4], +c2[3]] : cm && cm[1].split(',').map(Number), op = c2 ? c2[1] : cm && cm[3], arg = c2 ? +c2[2] : cm && +cm[4], off = (c2 || (cm && cm[2] === 'b++')) ? 256 : 0;
+  const cls = (i) => (op === '>>' ? (i + off) >> arg : op === '%' ? (i + off) % arg : (i + off) & arg);
+  const K = +(loader.match(/M\[c\]\+(\d+)/)?.[1] || 0), KB = tab, M = charMap();
   // the browser decodes the page as windows-1252 text and the HTML parser turns NUL into U+FFFD
   const text = td1252.decode(pg.subarray(a, b)).replaceAll('\0', '�');
   const ktext = td1252.decode(pg.subarray(c, e)).replaceAll('\0', '�');
-  const dec = zlib.inflateRawSync(Buffer.from([...ktext].map((ch, i) => (M[ch] + (KB ? KB[i >> kb[2]] : K)) & 255))).toString('latin1');
+  const dec = zlib.inflateRawSync(Buffer.from([...ktext].map((ch, i) => (M[ch] + (KB ? KB[cls(i)] : K)) & 255))).toString('latin1');
   const end = dec.lastIndexOf('(0,eval)(J)'), body = dec.slice(0, end);   // the tail is the global eval (+ the onload call); strong pages have a terser-mangled body
   if (end < 0) throw new Error('decode: no (0,eval)(J) tail in the decoder');
   const nb = [...body.matchAll(/\bW(\d+)=/g)].length, ws = Array.from({ length: nb }, (_, i) => 'W' + i);

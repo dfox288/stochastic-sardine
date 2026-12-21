@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Loader length lottery (strong 2 and strong 3, `kb` pages): the deflated decoder text holds the JS length, and its stream needs
+  CR-free page bytes. One shift for the whole stream (3 B) exists for about 3 % of lengths; the rest paid a per-block table, about
+  17 to 21 B more, so a one-byte change of the input could move the page by 20 B. The table is cheaper now: the loader counts with
+  its own `b` (no extra callback argument), picks a shift per class of positions (`b++&1`, `b++%3`, `b++>>10`), and the search takes
+  the cheapest loader over zopfli and zlib streams, a few paddings and every class form. Measured with `bench/loader-sweep.mjs`
+  over 61 consecutive lengths: mean decoder+loader cost 3011 -> 3005 B, worst 3013 -> 3008 B (a lucky single shift is 2992).
+  Pages with the old table form (`[..][i>>sh]`) still decode (`decodeBigPage`).
+- `bench/loader-sweep.mjs`; tests in `test/loader.test.mjs`.
+
 ## 0.5.0
 
 - New: `--strong3` (API `packBig(js, blobs, { strong: 3 })`), strong 2 with parse-state contexts without the previous byte, a

@@ -263,9 +263,9 @@ const KS = Array.from({ length: 256 }, (_, K) => K);   // already in kCost order
 // a given version and iteration count. Such a stream has a CR-free shift K only about 1 time in 6 (it uses nearly every byte
 // value), so the search tries more paddings until one fits.
 const ZOPFLI_I = 1000;
-function zopfli(buf) {
+function zopfli(buf, iters = ZOPFLI_I) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sardine-z-')), f = path.join(tmp, 'd.js');
-  try { fs.writeFileSync(f, buf); return execFileSync('zopfli', ['--deflate', `--i${ZOPFLI_I}`, '-c', f], { maxBuffer: 1 << 24 }); } finally { fs.rmSync(tmp, { recursive: true }); }
+  try { fs.writeFileSync(f, buf); return execFileSync('zopfli', ['--deflate', `--i${iters}`, '-c', f], { maxBuffer: 1 << 24 }); } finally { fs.rmSync(tmp, { recursive: true }); }
 }
 export function deflateClean(js, { useZopfli = false } = {}) {
   useZopfli = useZopfli && hasZopfli;
@@ -296,33 +296,44 @@ export function deflateClean(js, { useZopfli = false } = {}) {
   return best;
 }
 
-// Strong 2 (O.kb): a shift per block of 2^sh stream bytes instead of one shift for the whole stream. A deflate stream of 2.3 KB uses every
-// byte value about 97 times in 100, so one CR-free shift exists only by luck (the search above then pads, or falls back to a stream a few
-// hundred bytes longer); a block of 512 or 1024 bytes nearly always has a free value. Costs about 20 B of loader and takes the best stream.
+// Strong 2 (O.kb): when one CR-free shift does not fit the whole stream (a deflate stream of 2 to 3 KB uses every byte value about 99 times
+// in 100), the shift depends on the position. The loader counts with `b` (256 after the table loop, so it needs no counter of its own;
+// the position is b - 256) and picks the shift by `b++>>sh` (blocks of 2^sh bytes) or `b++%n` (n interleaved classes). A class or block
+// needs a byte value that does not occur in it: two classes of 1.4 KB have one about half the time, three of 0.9 KB nearly always, and a
+// shift costs 1 to 3 digits. The search takes the cheapest page: every candidate stream (zopfli, zlib settings, a few paddings that
+// change the stream) x every selector, the loader's real length counted. A single shift for the whole stream (3 B) wins whenever the
+// stream has one, which is luck of about 1 % per stream.
+const BPADS = ['', ';', ' ', '\n', ';;', '; ', ';\n'];
+const SELECTORS = [...[13, 12, 11, 10, 9].map((sh) => ({ sel: `>>${sh}`, cls: (p) => (p + 256) >> sh })), ...[2, 3, 4, 5, 6].map((n) => ({ sel: n === 2 ? '&1' : `%${n}`, cls: (p) => (p + 256) % n }))];
 export function deflateBlocks(js, { useZopfli = false } = {}) {
   useZopfli = useZopfli && hasZopfli;
-  const src = Buffer.from(js, 'latin1'), cands = [];
-  if (useZopfli) {
-    const z = zopfli(src);
-    if (zlib.inflateRawSync(z).toString('latin1') !== js) throw new Error('sardine: the zopfli stream does not round-trip');
-    cands.push(z);
-  }
-  for (const level of [9, 8]) for (const memLevel of [9, 8]) cands.push(zlib.deflateRawSync(src, { level, memLevel }));
-  let best = null;
-  for (const z of cands) for (let sh = 13; sh >= 8; sh--) {
-    const nb = Math.ceil(z.length / 2 ** sh) || 1, free = [];
-    for (let j = 0; j < nb; j++) {
-      const has = new Uint8Array(256);
-      for (const b of z.subarray(j << sh, (j + 1) << sh)) has[b] = 1;
-      free.push(KS.filter((K) => !has[(13 + K) & 255]).sort((a, b) => kCost(a) - kCost(b) || a - b));
+  const cands = [];   // [z, src]
+  BPADS.forEach((pad, pi) => {
+    const src = pad + js, buf = Buffer.from(src, 'latin1');
+    if (useZopfli) for (const it of pi ? [15] : [15, ZOPFLI_I]) {   // the full iteration count for the plain text, a quick one for the paddings (30 ms, about 2 B longer)
+      const z = zopfli(buf, it);
+      if (zlib.inflateRawSync(z).toString('latin1') !== src) throw new Error('sardine: the zopfli stream does not round-trip');
+      cands.push([z, src]);
     }
-    if (free.some((f) => !f.length)) continue;
-    for (let tryN = 0; tryN < 40; tryN++) {   // a script hazard in the shifted bytes: take other shifts
-      const K = free.map((f, j) => f[(tryN * (j + 1)) % f.length]), pg = Buffer.from(z.map((b, i) => (b - K[i >> sh]) & 255));
-      if (hazard(pg)) continue;
-      const one = nb === 1, cost = z.length + (one ? kCost(K[0]) : K.join(',').length + 12);
-      if (!best || cost < best.cost) best = { z, pg, K: one ? K[0] : K, sh, src: js, cost };
-      break;
+    for (const level of [9, 8]) for (const memLevel of [9, 8]) cands.push([zlib.deflateRawSync(buf, { level, memLevel }), src]);
+  });
+  let best = null;
+  const lim = () => (best ? best.cost : Infinity);
+  for (const [z, src] of cands) {
+    if (z.length >= lim()) continue;
+    for (const { sel, cls } of SELECTORS) {
+      const cl = Array.from(z, (_, p) => cls(p)), nb = Math.max(...cl) + 1, has = Array.from({ length: nb }, () => new Uint8Array(256));
+      if (nb > 12) continue;
+      z.forEach((x, p) => { has[cl[p]][x] = 1; });
+      const free = has.map((h) => KS.filter((K) => !h[(13 + K) & 255]).sort((x, y) => kCost(x) - kCost(y) || x - y));
+      if (free.some((f) => !f.length)) continue;
+      for (let tryN = 0; tryN < 40; tryN++) {   // a script hazard in the shifted bytes: take other shifts
+        const K = free.map((f, j) => f[(tryN * (j + 1)) % f.length]), pg = Buffer.from(z.map((x, p) => (x - K[cl[p]]) & 255));
+        if (hazard(pg)) continue;
+        const k = nb === 1 ? K[0] : K, cost = z.length + loader(k, sel).length;
+        if (cost < lim()) best = { z, pg, K: k, sh: nb === 1 ? undefined : sel, src, cost };
+        break;
+      }
     }
   }
   if (!best) throw new Error('sardine: no CR-free block shifts found');
@@ -330,6 +341,11 @@ export function deflateBlocks(js, { useZopfli = false } = {}) {
 }
 
 // the page loader: builds M (page char -> byte; U+FFFD is a NUL the parser replaced), inflates #k and runs it
-// K: one shift for the whole stream, or (strong 2) an array of shifts, one per block of 2^sh bytes
-export const loader = (K, sh) => `for(d=new TextDecoder('windows-1252'),M={'\\ufffd':0},b=0;b<256;b++)M[d.decode(new Uint8Array([b]))]=b;` +
-  `new Response(new Blob([new Uint8Array([...k.text].map(${Array.isArray(K) ? `(c,i)=>M[c]+[${K}][i>>${sh}]` : `c=>M[c]${K ? `+${K}` : ''}`}))]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text().then(eval)`;
+// K: one shift for the whole stream, or (strong 2) an array of shifts, one per class; sh: the class selector `>>10`, `%3`, `&1` (a number n means `>>n`)
+// (a two-class table is written as the shorter of `(sel?B:A)` and `[A,B][sel]`; the class index is b++ at the position 256 + p)
+export const loader = (K, sh) => {
+  const sel = typeof sh === 'number' ? `>>${sh}` : sh, t = Array.isArray(K) ? K : null;
+  const shift = !t ? (K ? `+${K}` : '') : t.length === 2 && /^(>>|&)/.test(sel) ? `+(b++${sel}?${t[1]}:${t[0]})` : `+[${t}][b++${sel}]`;
+  return `for(d=new TextDecoder('windows-1252'),M={'\\ufffd':0},b=0;b<256;b++)M[d.decode(new Uint8Array([b]))]=b;` +
+    `new Response(new Blob([new Uint8Array([...k.text].map(c=>M[c]${shift}))]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text().then(eval)`;
+};
