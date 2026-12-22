@@ -6,7 +6,7 @@
 //   LOADER   ~250 B: builds the char -> byte map, inflates DECODER with DecompressionStream, evals it
 // The decoder rebuilds the input bytes, decodes the JS part as UTF-8 into the global J and runs it with an indirect (global)
 // eval. Blob i is a Uint8Array in the global W<i> (W0, W1, ...) before the JS runs.
-import { DEF, XA, encode, decoderJS, deflateClean, deflateBlocks, loader, hasTerser, hasZopfli } from './sardine.mjs';
+import { DEF, XA, encode, decoderJS, primeText, deflateClean, deflateBlocks, loader, hasTerser, hasZopfli } from './sardine.mjs';
 
 export { hasTerser, hasZopfli };
 
@@ -133,15 +133,18 @@ export const onloadTail = `;document.readyState=='complete'&&self.onload&&onload
 export function packBytes(bytes, lens, params = DEFAULT_PARAMS, { onload = false, xf = false } = {}) {
   let O = { ...DEF, cb: autoCb(bytes.length), ...params };
   const tail = '(0,eval)(J)' + (onload ? onloadTail : '');
-  let blob, tries = 0;
+  const deflate = (dec) => (O.kb ? deflateBlocks : deflateClean)(dec, { useZopfli: !!O.zop });
+  let blob, dec, df, tries = 0;
   for (;;) {   // a coded blob that spells a script hazard is re-coded with a nudged learning rate (rare)
-    blob = encode(bytes, O);
+    // self-priming (O.sp): the model first runs over the decoder's own text (primeText), so the decoder is built first
+    dec = decoderJS(O, lens, tail, xf); df = O.sp?.ld === 'g' ? deflate(dec) : null;
+    blob = encode(bytes, O, primeText(dec, O, df?.src));
     if (!hazard(blob)) break;
     if (++tries > 20) throw new Error('sardine: the coded bytes keep spelling an HTML script hazard; change a parameter');
     O = { ...O, lr: O.lr + 1 };
   }
-  const dec = decoderJS(O, lens, tail, xf), { z, pg, K, sh } = (O.kb ? deflateBlocks : deflateClean)(dec, { useZopfli: !!O.zop });
-  return { O, blob, dec, z, pg, K, loader: loader(K, sh), tools: { terser: !!O.terse && hasTerser, zopfli: !!O.zop && hasZopfli } };
+  const { z, pg, K, sh } = df || deflate(dec);
+  return { O, blob, dec, z, pg, K, loader: loader(K, sh, O.sp?.ld === 'g' ? 'g' : 0), tools: { terser: !!O.terse && hasTerser, zopfli: !!O.zop && hasZopfli } };
 }
 
 export function page(head, r) {
