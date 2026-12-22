@@ -16,7 +16,7 @@ const run = (t, P) => packBytes(t, [t.length], { ...P, ...NOBOOST });
 // strong.test.mjs) stay as they were: with the options off nothing is emitted, so 0.3.0 models are byte-identical.
 const GOLD = { blob: 'a3a6f3d5ef0e6ec9', dec: '963c152d3296f907' };
 test('boost model: golden coded bytes and decoder text (strong 2 + fe, em, l2)', () => {
-  const t = C.text(6000), r = run(t, { ...STRONG2_PARAMS, fe: 0.5, em: 1, l2: 1 });
+  const t = C.text(6000), r = run(t, { ...STRONG2_PARAMS, fe: 0.5, em: 1, l2: 1, sp: 0 });   // sp: 0, the model as it was (self-priming came later: selfprime.test.mjs)
   assert.equal(sha(r.blob), GOLD.blob, 'coded bytes changed');
   assert.equal(sha(r.dec), GOLD.dec, 'decoder text changed');
 });

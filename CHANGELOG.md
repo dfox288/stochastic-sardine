@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Self-priming (option `sp`, on in every big-mode preset): before the payload, the decoder runs its model over its own source text
+  (the decoder closure, read back with Function.prototype.toString) as if it had coded it; the encoder primes on the same text. On the
+  bench -43 to -88 B per page with `--strong2` and `--strong3` (-0.1 to -0.6 %), -56 B on our 64k intro, +1 to -70 B with the default
+  and `--strong` models; about 0.1 s more decode time. Pages with `sp: 0` are byte-identical to 0.6.0 (the goldens run with it).
+  `--tune` may turn it off. The decoder leaves one more global, `P`. Details in docs/models.md. The README tables are still 0.6.0.
+- Tests: test/selfprime.test.mjs (goldens, the priming text is the closure's source, round trips in every mode with blobs,
+  transforms and onload, a break-it with a priming text one byte off).
+
 ## 0.6.0
 
 - Loader length lottery (strong 2 and strong 3, `kb` pages): the deflated decoder text holds the JS length, and its stream needs

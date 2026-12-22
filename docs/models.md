@@ -132,6 +132,36 @@ Decompress of Empty 1.09 / 2.84 / 3.79 s, Dante 0.25 / 0.58 / 0.70 s, 0mix 1.29 
 while decoding (the intro's page peaked at about 1.4 GB of browser memory, strong 2 at 1.2 GB). On a compo PC plan for several times
 the decode times above. Our unreleased 64k intro now ships with it: 3,275 B smaller than with strong 2, same pixels, same audio.
 
+## Self-priming
+
+Every big-mode preset (default, `--strong`, `--strong2`, `--strong3`; option `sp`) primes the model before it decodes: the decoder
+runs its model over its own source text, updating it as if it had coded those bytes, and only then decodes the payload. The text is
+the decoder closure, which the page has anyway: the decoder keeps it in the global `P` and reads `P+''` (Function.prototype.toString
+returns the exact source text). The encoder primes on the same text, cut from the generated decoder (`primeText`). The decoder is
+minified JS like the payload, so the model starts warm: the word, bracket and number statistics, `Math.`, `new Float64Array(`,
+`.length` are not new any more.
+
+It costs 35 to 44 B of deflated decoder and nothing in the loader, and saves 37 to 132 B of coded data. Page bytes, no head,
+terser and zopfli on `PATH`, against the same preset without `sp`:
+
+| input | default | `--strong` | `--strong2` | `--strong3` |
+|---|---|---|---|---|
+| Set-A | +1 | -6 | -43 | -70 |
+| Decompress of Empty | -21 | -45 | -60 | -66 |
+| Dante (big mode) | -55 | -70 | -88 | -73 |
+| 0mix | -50 | -55 | -82 | -79 |
+| our unreleased 64k intro (JS + wasm + music, strong 3) | | | | -56 |
+
+Decode time in headless Chrome: about 0.1 s more (the priming text is about 5 KB, run through the full model while the JIT warms up),
+0-4 % on the 190-290 KB inputs.
+
+What was tried and dropped (strong 3 and the default model, Dante and Set-A): a lower or higher learning rate while priming (x0.25,
+x0.5, x2), no mixer updates or no APM updates while priming: all equal or worse. A fixed dictionary of frequent intro words (20 or 60
+words, chosen leave-one-out) in the decoder as a comment: it costs about 110 / 280 B of deflated decoder and saves 30 / 90 B. Handing
+the whole inflated decoder text over from the loader (`.then(t=>(0,eval)(D=t))`) primes on a little more text but costs ~12 B of
+loader: about equal. A named function expression (`function f(){..}`) in place of the arrow in `P` is as short, but made strong 2
+pages decode 1.7x slower in Chrome 160.
+
 ## Transforms
 
 `--xform` (big mode, any model; API: `packBig(js, blobs, { xform: true })`) rewrites the input before coding and ships the

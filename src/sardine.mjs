@@ -43,6 +43,10 @@ export const DEF = {
 //         agree with it, an adaptive map (rate 1/r) of (run length, the bit it predicts) is one more mixer input
 //   ue    skip a layer-1 weight update whose step is smaller than ue / lr (most bits are predicted well: nothing to learn, time saved)
 //   nul   radix-255 digits (see nsym)
+// Self-priming (research 2026-12-22; opt-in the same way, on in the strong 2 and strong 3 presets):
+//   sp    before the payload, the model runs over its own source text (the decoder closure P, read with Function.prototype.toString,
+//         which gives the exact source slice) as if it had coded it, then decodes. The encoder primes on the same text (primeText).
+//         Decoder and payload are both minified JS, so the model starts warm: 90-130 B less coded data for ~45 B of decoder.
 // Strong-2 extras (research 2026-12-18; opt-in the same way):
 //   x     more presets: decl, windir, mexp, popped, path, stmt, arg1 (see XA)
 //   ck    checked context slots: every slot keeps 8 more bits of its context hash; a slot that belongs to another context is not
@@ -119,10 +123,10 @@ export function body(O, L, mode) {
   // mixer weight-set offsets: mc2 (24 sets), mo1 (768), c0 (256), o2h (1024)
   const MX = [...(O.mixs || [{ n: 24 }, { n: 768 }, { n: 256 }, { n: 1024 }]), ...(O.em ? [{ n: 24, e: '(Er*24>7?7:Er*24|0)*3+z' }] : [])], NM = MX.length;   // em: a mixer picked by the recent final error
   const OFF = MX.map((m, i) => MX.slice(0, i).reduce((a, b) => a + b.n, 0)), NSET = OFF[NM - 1] + MX[NM - 1].n, NW = NSET * NIN;
-  const A = O.apm, aw = A.w;
+  const A = O.apm, aw = A.w, SP = !!O.sp;
   let s = '';
-  s += `let i,j,q,a,c,v,B,S,U,x,y,z,l,R=0,T=0,Mv,Cz,c1,c2,M2i=0,Wd=0,bo,${O.em ? 'Er=.1,' : ''}${O.l2 ? 'Mw=0,' : ''}TS=new Float64Array(65536).map((a,i)=>Math.log((i*2+1)/(131071-i*2))),` +
-    `o=new Uint8Array(${L}),C=new Int32Array(${nh}),F=new Int32Array(${n}),X=new Int32Array(${nd}),s=new Float64Array(${NIN}),` +
+  s += `let ${SP ? `${mode === 'dec' ? "Pr=P+''," : ''}Lp=Pr.length,` : ''}i,j,q,a,c,v,B,S,U,x,y,z,l,R=0,T=0,Mv,Cz,c1,c2,M2i=0,Wd=0,bo,${O.em ? 'Er=.1,' : ''}${O.l2 ? 'Mw=0,' : ''}TS=new Float64Array(65536).map((a,i)=>Math.log((i*2+1)/(131071-i*2))),` +
+    `o=new Uint8Array(${SP ? 'Lp+' : ''}${L}),C=new Int32Array(${nh}),F=new Int32Array(${n}),X=new Int32Array(${nd}),s=new Float64Array(${NIN}),` +
     (O.pk ? `D=new Uint16Array(new BigUint64Array(${NT}).fill(2147516416n).buffer),K=new Uint8Array(D.buffer),${O.ck ? 'N=new Uint32Array(D.buffer),' : ''}` :
       `p=new Uint${P > 16 ? 32 : 16}Array(${NT}).fill(${1 << (P - 1)}),k=new Uint8Array(${NT}),` +
       (O.dual ? `p2=new Uint16Array(${NT}).fill(32768),k2=new Uint8Array(${NT}),` : '') + (O.ck ? `ck=new Uint8Array(${NT}),` : '')) +
@@ -135,7 +139,7 @@ export function body(O, L, mode) {
     `A1=new Float32Array(${256 * 33}).map((a,i)=>1/(1+Math.exp(8-i%33/2))),A2=new Float32Array(${65536 * 33}).map((a,i)=>1/(1+Math.exp(8-i%33/2))),` +
     (O.rn ? `RT=new Uint16Array(${nh}<<${O.rn.tb}),RX=new Int32Array(${nh}),RQ=new Int32Array(${nh}),rm=new Float64Array(${nh * 32}).fill(.5),` : '') +
     `SL=${JSON.stringify(sels)};` + (O.xs ? O.xs + ';' : '') + (O.sb ? `let Sc=new Float64Array(${NSET});` : '');
-  s += `for(l=0;l<${L};l++){c1=l?o[l-1]:0;c2=l>1?o[l-2]:0;`;
+  s += `for(l=0;l<${SP ? 'Lp+' : ''}${L};l++){c1=l?o[l-1]:0;c2=l>1?o[l-2]:0;`;
   if (O.match.rec) s += `if(l){c=c1;Q&&(o[Q++]==c?G++:(G>${O.match.rec[0]}&&(Rb=${O.match.rec[1]}),G=Rb-->0?1:(Q=0)));h=h*${1 << O.match.sh}+c&${(1 << O.match.hb) - 1};G<2&&Hm[h]&&(Q=Hm[h],G=1);Hm[h]=l;`;
   else s += `if(l){c=c1;G=G&&o[Q]==c?(Q++,G+1):0;h=h*${1 << O.match.sh}+c&${(1 << O.match.hb) - 1};G||(G=+!!(Q=Hm[h]));Hm[h]=l;`;
   if (O.m2) s += `G2=G2&&o[Q2]==c?(Q2++,G2+1):0;h2=h2*${1 << O.m2.sh}+c&${(1 << O.m2.hb) - 1};G2||(G2=+!!(Q2=Hn[h2]));Hn[h2]=l;`;
@@ -189,7 +193,9 @@ export function body(O, L, mode) {
   // APMs
   s += `x=Math.log(S/(${t}-S))*2+16;x=x<0?0:x>31.99?31.99:x;y=x|0;x-=y;a=v*33+y;c=(v+256*c1)*33+y;` +
     `U=(S/${t}${aw === 1 ? '' : '*' + aw}+${(4 - aw) / 2}*(A1[a]*(1-x)+A1[a+1]*x+A2[c]*(1-x)+A2[c+1]*x))/4*${t}|1;`;
-  s += mode === 'dec' ? `B=T%${t}<U;T=T%${t}+(B?U:${t}-U)*(T>>${P + 1})-!B*U;` : `Y.push(U);B=Z[l]>>Math.clz32(v)-24&1;`;
+  // sp: the first Lp bytes are the priming text: its bits are read, not decoded (the renormalisation above has nothing to do until then)
+  s += mode === 'dec' ? (SP ? `l<Lp?B=Pr.charCodeAt(l)>>Cz-24&1:(B=T%${t}<U,T=T%${t}+(B?U:${t}-U)*(T>>${P + 1})-!B*U);` : `B=T%${t}<U;T=T%${t}+(B?U:${t}-U)*(T>>${P + 1})-!B*U;`)
+    : `${SP ? 'l<Lp||' : ''}Y.push(U);B=Z[l]>>Math.clz32(v)-24&1;`;
   s += `A1[a]+=(B-A1[a])*(1-x)/${A.r1};A1[a+1]+=(B-A1[a+1])*x/${A.r1};A2[c]+=(B-A2[c])*(1-x)/${A.r2};A2[c+1]+=(B-A2[c+1])*x/${A.r2};`;
   if (O.em) s += `Er+=(Math.abs(B-U/${t})-Er)*.05;`;
   // updates: layer 1 against each mixer's own output, layer 2 against the mixed probability
@@ -209,10 +215,12 @@ export function body(O, L, mode) {
   return s;
 }
 
-export function encode(bytes, O) {
+// prime (O.sp): the text the model runs over before the payload (primeText of the decoder). ASCII only: the page reads it back from a JS string.
+export function encode(bytes, O, prime = '') {
   O = { ...DEF, ...O };   // encode() and body() both expand the presets
   const Y = [];
-  new Function('Z', 'Y', body(O, bytes.length, 'enc'))(bytes, Y);
+  if (O.sp && /[^\x00-\x7f]/.test(prime)) throw new Error('sardine: the priming text must be ASCII');
+  new Function('Z', 'Y', 'Pr', body(O, bytes.length, 'enc'))(O.sp ? Buffer.concat([Buffer.from(prime, 'latin1'), bytes]) : bytes, Y, prime);
   const bits = new Uint8Array(bytes.length * 8);
   for (let i = 0, b = 0; i < bytes.length; i++) for (let j = 7; j >= 0; j--) bits[b++] = (bytes[i] >> j) & 1;
   return Buffer.from(ransEncode(bits, Y, { radix: nsym(O), scaleBits: O.P + 1 }).map(O.nul ? (d) => (d < 13 ? d : d + 1) : sym2byte));
@@ -225,12 +233,17 @@ export function decoderJS(O, lens, tail = '(0,eval)(J)', xf = false) {
   const L = lens.reduce((a, b) => a + b, 0);
   const b = body(O, L, 'dec');
   if (/\b(W\d|J)\b/.test(b)) throw new Error('sardine: the decoder body declares a name the page exports (W<n> or J)');
-  let s = `I=[...j.text].map(c=>M[c]-(M[c]>13)${O?.nul ? '' : '-1'});(()=>{${b}`;
+  // sp: the closure is kept in the global P, so the body can read its own source (P+'') as the priming text. (A named function expression,
+  // `function Pf(){..}`, is as short but decoded strong 2 pages 1.7x slower in Chrome 160; the arrow is as fast as without sp.)
+  let s = `I=[...j.text].map(c=>M[c]-(M[c]>13)${O?.nul ? '' : '-1'});(${O?.sp ? 'P=' : ''}()=>{${b}`;
   let off = 0;
+  // sp: o holds the priming text first, so every part starts Lp later; the last part runs to the end of o
+  const rg = (a, len, last) => (O?.sp ? (last ? (a ? `Lp+${a}` : 'Lp') : `${a ? `Lp+${a}` : 'Lp'},Lp+${a + len}`) : `${a},${a + len}`);
   lens.forEach((len, i) => {
-    if (!i) s += `J=new TextDecoder().decode(o.subarray(0,${len}));`;
-    else if (xf && i === 1) s += `J=Function("J",new TextDecoder().decode(o.subarray(${off},${off + len})))(J);`;
-    else s += `W${i - 1 - !!xf}=o.slice(${off},${off + len});`;
+    const last = i === lens.length - 1;
+    if (!i) s += `J=new TextDecoder().decode(o.subarray(${rg(0, len, last)}));`;
+    else if (xf && i === 1) s += `J=Function("J",new TextDecoder().decode(o.subarray(${rg(off, len, last)})))(J);`;
+    else s += `W${i - 1 - !!xf}=o.slice(${rg(off, len, last)});`;
     off += len;
   });
   s += `})();`;
@@ -244,6 +257,14 @@ export function decoderJS(O, lens, tail = '(0,eval)(J)', xf = false) {
     } finally { fs.rmSync(tmp, { recursive: true }); }
   }
   return s + tail;
+}
+
+// the priming text the page's decoder reads (sp): the source of its closure `()=>{...}`, which the decoder keeps in P
+export function primeText(dec, O) {
+  if (!O.sp) return '';
+  const a = dec.indexOf('(P=()=>{') + 3, e = dec.lastIndexOf('})()') + 1;
+  if (a < 3 || e < a) throw new Error('sardine: no decoder closure to prime on');
+  return dec.slice(a, e);
 }
 
 // optional external tools of strong mode (nothing is installed or required: without them strong mode still works, a little larger)
