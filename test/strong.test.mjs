@@ -23,7 +23,7 @@ const GOLDEN = {
 };
 for (const [name, [parts, blobHash, decHash]] of Object.entries(GOLDEN)) {
   test(`default model is byte-identical to 0.1.0: ${name}`, () => {
-    const p = parts(), r = packBytes(Buffer.concat(p), p.map((x) => x.length), DEFAULT_PARAMS);
+    const p = parts(), r = packBytes(Buffer.concat(p), p.map((x) => x.length), { ...DEFAULT_PARAMS, sp: 0 });   // sp: 0, the model without self-priming
     assert.equal(sha(r.blob), blobHash, 'coded bytes changed');
     assert.equal(sha(r.dec), decHash, 'decoder text changed');
   });

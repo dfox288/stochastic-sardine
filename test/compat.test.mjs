@@ -1,9 +1,10 @@
 // Compatibility with 0.2.x: whole pages (loader, deflated decoder, coded bytes) of the default model, --strong and js13k mode.
 // Hashes taken from the 0.2.0 code (commit b8bdd6f). Strong runs with terser and zopfli off so the hashes do not depend on those tools.
+// sp: 0 = without self-priming (2026-12-22), which the presets carry since; with sp: 0 the model is the one 0.2.0 shipped.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { packBig, packJs13k } from '../src/index.mjs';
+import { packBig, packJs13k, DEFAULT_PARAMS } from '../src/index.mjs';
 import * as C from '../test/corpus.mjs';
 
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex').slice(0, 16);
@@ -14,8 +15,8 @@ const CASES = {
 };
 for (const [name, [js, blobs, def, strong]] of Object.entries(CASES)) {
   test(`pages are byte-identical to 0.2.0: default and --strong, ${name}`, async () => {
-    assert.equal(sha((await packBig(js(), blobs(), { verify: false })).page), def, 'default page changed');
-    assert.equal(sha((await packBig(js(), blobs(), { strong: true, params: { terse: 0, zop: 0 }, verify: false })).page), strong, '--strong page changed');
+    assert.equal(sha((await packBig(js(), blobs(), { verify: false, params: { ...DEFAULT_PARAMS, sp: 0 } })).page), def, 'default page changed');
+    assert.equal(sha((await packBig(js(), blobs(), { strong: true, params: { terse: 0, zop: 0, sp: 0 }, verify: false })).page), strong, '--strong page changed');
   });
 }
 test('pages are byte-identical to 0.2.0: js13k', async () => {
@@ -27,5 +28,6 @@ test('pages are byte-identical to 0.2.0: js13k', async () => {
 test('the 0.2.0 page hashes tell the modes apart', async () => {
   const [js, blobs, def, strong] = CASES.text;
   assert.notEqual(sha((await packBig(js(), blobs(), { strong: 2, verify: false })).page), strong);
-  assert.notEqual(sha((await packBig(js(), blobs(), { strong: true, params: { terse: 0, zop: 0 }, verify: false })).page), def);
+  assert.notEqual(sha((await packBig(js(), blobs(), { strong: true, params: { terse: 0, zop: 0, sp: 0 }, verify: false })).page), def);
+  assert.notEqual(sha((await packBig(js(), blobs(), { verify: false })).page), def, 'the default preset (with self-priming) is a new page');
 });

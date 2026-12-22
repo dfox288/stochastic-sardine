@@ -15,7 +15,7 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex').slice(0, 
 
 // Golden hashes taken from the 0.2.0 code (commit b8bdd6f) with terser and zopfli off, so they do not depend on those tools: the coded
 // bytes and the generated decoder text of the strong model.
-const PLAIN = { ...STRONG_PARAMS, terse: 0, zop: 0 };
+const PLAIN = { ...STRONG_PARAMS, terse: 0, zop: 0, sp: 0 };   // sp: 0, the model without self-priming (2026-12-22)
 const GOLDEN = {
   text: [() => [C.text(6000)], '14d6ba234502bf29', 'b69124aa5604b492'],
   glsl: [() => [C.glsl()], '42a533bec7e78d3b', 'fe104e6a6f8d5ed4'],

@@ -10,12 +10,14 @@ import { DEF, XA, encode, decoderJS, primeText, deflateClean, deflateBlocks, loa
 
 export { hasTerser, hasZopfli };
 
+// sp (self-priming, 2026-12-22, every preset): the model first runs over the decoder's own source; on the bench -0.0 to -0.6 % per page
+// (+1 B at worst), see docs/models.md.
 // The parameters tuned on our unreleased 64k intro (195 KB of JS + GLSL, 65 KB of wasm); the default for every input, since they were
 // within 0.1-0.5 % of per-input tuning on other 64k-class inputs. The context table size cb is chosen per input (autoCb).
 export const DEFAULT_PARAMS = Object.freeze({
   ind: 1, P: 16, match: { hb: 22, sh: 2, cap: 5 }, m2: { hb: 22, sh: 6, cap: 23 }, apm: { r1: 96, r2: 24, w: 1 }, lr: 450,
   lr2: 1200, mc: 14, mbc: 60, dual: 120, stw: 1, tok: 1, sel: [0, 1, 3, 6, 7, 13, 16, 26, 36, 57, 98, 136, 209, 356, 387, 396],
-  lin: 4, boost: [2, 30000], hist: 110,
+  lin: 4, boost: [2, 30000], hist: 110, sp: 1,
 });
 
 // Strong mode (--strong, opt-in; the default above is unchanged): the 0.1.0 model plus number contexts (the number so far with the
@@ -27,7 +29,7 @@ export const STRONG_PARAMS = Object.freeze({
   lr2: 1500, mc: 28, mbc: 30, dual: 150, stw: 1, tok: 1, sel: [0, 1, 3, 6, 7, 13, 16, 26, 36, 57, 98, 136, 209, 356, 387, 396],
   lin: 4, boost: 0, hist: 180, x: ['num4'],
   mixs: [{ n: 24, e: 'z*8+(c1>>5)' }, { n: 768, e: 'z*256+c1' }, { n: 256, e: 'v' }, { n: 1024, e: '(c2*31+c1)*7&1023' }, { n: 1, e: '0' }],
-  sb: [2, 1000], terse: 1, zop: 1,
+  sb: [2, 1000], terse: 1, zop: 1, sp: 1,
 });
 
 // Strong 2 (--strong2, opt-in; research 2026-12-18): strong plus checked context slots, seven word- and bracket-level contexts, match recovery,
@@ -93,7 +95,7 @@ const dropCtx = (x, nm) => { const i = x.findIndex((y) => y.split('-')[0] === nm
 export const SPACE3 = {
   lr: [450, 550, 650, 800], lr2: [1500, 2200, 3200, 4500], mc: [48, 96, 160, 255], mbc: [20, 30, 45], hist: [180, 255, 400, 600], dual: [100, 150, 220],
   'apm.r1': [96, 160, 240, 360], 'apm.r2': [24, 40, 64, 96], 'match.cap': [3, 5, 8], 'm2.cap': [15, 19, 27], fe: [0.6, 0.7, 0.8, 0.9], sb: [[3, 1000], [2, 1000], [4, 1000], [3, 2000], [3, 500]],
-  'rn.r': [60, 100, 160, 250], 'rn.tb': [16, 18], ue: [0, 0.02, 0.03, 0.05], rn: [0], lin: [0, 4], l2: [0, 1], em: [0, 1], ck: [0, 1], 'match.rec': [0, [2, 8]], stw: [0, 1], ind: [0, 1],
+  'rn.r': [60, 100, 160, 250], 'rn.tb': [16, 18], ue: [0, 0.02, 0.03, 0.05], rn: [0], lin: [0, 4], l2: [0, 1], em: [0, 1], ck: [0, 1], 'match.rec': [0, [2, 8]], stw: [0, 1], ind: [0, 1], sp: [0, 1],
   ...Object.fromEntries(STRONG3_PARAMS.mixs.map((m, i) => [`mixs.${i}`, Object.values(SEL3)])),
   x: (O) => [...['decl', 'windir', 'mexp', 'popped', 'path', 'arg1', 'wtk'].filter((nm) => O.x.includes(nm)).map((nm) => drop(O.x, nm)), ...dropCtx(O.x, 'skel'), ...dropCtx(O.x, 'brk'), ...dropCtx(O.x, 'num4')],
   sel: (O) => O.sel.map((v) => drop(O.sel, v)),
@@ -133,18 +135,16 @@ export const onloadTail = `;document.readyState=='complete'&&self.onload&&onload
 export function packBytes(bytes, lens, params = DEFAULT_PARAMS, { onload = false, xf = false } = {}) {
   let O = { ...DEF, cb: autoCb(bytes.length), ...params };
   const tail = '(0,eval)(J)' + (onload ? onloadTail : '');
-  const deflate = (dec) => (O.kb ? deflateBlocks : deflateClean)(dec, { useZopfli: !!O.zop });
-  let blob, dec, df, tries = 0;
+  let blob, dec, tries = 0;
   for (;;) {   // a coded blob that spells a script hazard is re-coded with a nudged learning rate (rare)
-    // self-priming (O.sp): the model first runs over the decoder's own text (primeText), so the decoder is built first
-    dec = decoderJS(O, lens, tail, xf); df = O.sp?.ld === 'g' ? deflate(dec) : null;
-    blob = encode(bytes, O, primeText(dec, O, df?.src));
+    dec = decoderJS(O, lens, tail, xf);   // self-priming (sp) codes after the decoder's own text, so the decoder comes first
+    blob = encode(bytes, O, primeText(dec, O));
     if (!hazard(blob)) break;
     if (++tries > 20) throw new Error('sardine: the coded bytes keep spelling an HTML script hazard; change a parameter');
     O = { ...O, lr: O.lr + 1 };
   }
-  const { z, pg, K, sh } = df || deflate(dec);
-  return { O, blob, dec, z, pg, K, loader: loader(K, sh, O.sp?.ld === 'g' ? 'g' : 0), tools: { terser: !!O.terse && hasTerser, zopfli: !!O.zop && hasZopfli } };
+  const { z, pg, K, sh } = (O.kb ? deflateBlocks : deflateClean)(dec, { useZopfli: !!O.zop });
+  return { O, blob, dec, z, pg, K, loader: loader(K, sh), tools: { terser: !!O.terse && hasTerser, zopfli: !!O.zop && hasZopfli } };
 }
 
 export function page(head, r) {
@@ -162,5 +162,5 @@ export const SPACE = {
   'apm.r1': [48, 96, 160], 'apm.r2': [12, 24, 48], 'match.cap': [3, 5, 8], 'm2.cap': [15, 23, 31], lin: [0, 2, 4, 8],
   boost: [0, [2, 30000], [2, 5000], [4, 2000]],
   gram: [0, 1], ind: [0, 1], stw: [0, 1], tok: [0, 1], hist: [0, 60, 110, 200], dual: [0, 60, 120, 200],
-  fe: [0, 0.3, 0.5, 0.7], em: [0, 1], l2: [0, 1],
+  fe: [0, 0.3, 0.5, 0.7], em: [0, 1], l2: [0, 1], sp: [0, 1],
 };

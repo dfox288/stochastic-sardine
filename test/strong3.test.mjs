@@ -21,7 +21,7 @@ const GOLDEN = {
 };
 for (const [name, [parts, blobHash, decHash]] of Object.entries(GOLDEN)) {
   test(`strong 3: golden coded bytes and decoder text: ${name}`, () => {
-    const r = run(parts(), STRONG3_PARAMS);
+    const r = run(parts(), { ...STRONG3_PARAMS, sp: 0 });   // sp: 0, the model as it was (self-priming came later: selfprime.test.mjs)
     assert.equal(sha(r.blob), blobHash, 'coded bytes changed');
     assert.equal(sha(r.dec), decHash, 'decoder text changed');
   });

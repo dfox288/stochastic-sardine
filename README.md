@@ -79,7 +79,7 @@ In a zip (js13k, Dante, Sardine 0.2.0): the shipped page 13,312 B, roadroller 13
 
 **Big mode.** The loader inflates the decoder with `DecompressionStream`. The decoder rebuilds your JS and blobs and runs the
 JS with a global `eval` after the page has loaded, so use `--onload` or call your entry point directly. It leaves the globals
-`d`, `M`, `b`, `I`, `J` and `W0`, `W1`, ... behind, and the head must not use the element ids `j` or `k`. The page is read as
+`d`, `M`, `b`, `I`, `J`, `P` and `W0`, `W1`, ... behind, and the head must not use the element ids `j` or `k`. The page is read as
 windows-1252, so the head needs `<meta charset=windows-1252>`. Works from `file://`.
 
 **js13k mode.** The decoder runs while the page is parsed and `eval`s your JS in the global scope, so `onload` still fires.

@@ -43,6 +43,10 @@ export const DEF = {
 //         agree with it, an adaptive map (rate 1/r) of (run length, the bit it predicts) is one more mixer input
 //   ue    skip a layer-1 weight update whose step is smaller than ue / lr (most bits are predicted well: nothing to learn, time saved)
 //   nul   radix-255 digits (see nsym)
+// Self-priming (research 2026-12-22; opt-in the same way, on in the strong 2 and strong 3 presets):
+//   sp    before the payload, the model runs over its own source text (the decoder closure P, read with Function.prototype.toString,
+//         which gives the exact source slice) as if it had coded it, then decodes. The encoder primes on the same text (primeText).
+//         Decoder and payload are both minified JS, so the model starts warm: 90-130 B less coded data for ~45 B of decoder.
 // Strong-2 extras (research 2026-12-18; opt-in the same way):
 //   x     more presets: decl, windir, mexp, popped, path, stmt, arg1 (see XA)
 //   ck    checked context slots: every slot keeps 8 more bits of its context hash; a slot that belongs to another context is not
@@ -119,9 +123,9 @@ export function body(O, L, mode) {
   // mixer weight-set offsets: mc2 (24 sets), mo1 (768), c0 (256), o2h (1024)
   const MX = [...(O.mixs || [{ n: 24 }, { n: 768 }, { n: 256 }, { n: 1024 }]), ...(O.em ? [{ n: 24, e: '(Er*24>7?7:Er*24|0)*3+z' }] : [])], NM = MX.length;   // em: a mixer picked by the recent final error
   const OFF = MX.map((m, i) => MX.slice(0, i).reduce((a, b) => a + b.n, 0)), NSET = OFF[NM - 1] + MX[NM - 1].n, NW = NSET * NIN;
-  const A = O.apm, aw = A.w, SP = O.sp ? { f: 1, mix: 1, apm: 1, ...(typeof O.sp === 'object' ? O.sp : {}) } : null;
+  const A = O.apm, aw = A.w, SP = !!O.sp;
   let s = '';
-  s += `let ${SP ? `${mode === 'dec' && SP.ld !== 'g' ? "Pr=Pf+''," : ''}Lp=Pr.length,` : ''}i,j,q,a,c,v,B,S,U,x,y,z,l,R=0,T=0,Mv,Cz,c1,c2,M2i=0,Wd=0,bo,${O.em ? 'Er=.1,' : ''}${O.l2 ? 'Mw=0,' : ''}TS=new Float64Array(65536).map((a,i)=>Math.log((i*2+1)/(131071-i*2))),` +
+  s += `let ${SP ? `${mode === 'dec' ? "Pr=P+''," : ''}Lp=Pr.length,` : ''}i,j,q,a,c,v,B,S,U,x,y,z,l,R=0,T=0,Mv,Cz,c1,c2,M2i=0,Wd=0,bo,${O.em ? 'Er=.1,' : ''}${O.l2 ? 'Mw=0,' : ''}TS=new Float64Array(65536).map((a,i)=>Math.log((i*2+1)/(131071-i*2))),` +
     `o=new Uint8Array(${SP ? 'Lp+' : ''}${L}),C=new Int32Array(${nh}),F=new Int32Array(${n}),X=new Int32Array(${nd}),s=new Float64Array(${NIN}),` +
     (O.pk ? `D=new Uint16Array(new BigUint64Array(${NT}).fill(2147516416n).buffer),K=new Uint8Array(D.buffer),${O.ck ? 'N=new Uint32Array(D.buffer),' : ''}` :
       `p=new Uint${P > 16 ? 32 : 16}Array(${NT}).fill(${1 << (P - 1)}),k=new Uint8Array(${NT}),` +
@@ -158,7 +162,7 @@ export function body(O, L, mode) {
   if (O.xp) s += O.xp;
   // rn: note the byte just coded in each context's run slot (same byte again: one more; another byte: start at 1), then find this byte's slots
   if (O.rn) s += `for(i=0;i<${nh};i++)a=RX[i],q=RT[a],RT[a]=(q&255)==c1?q+(q<3840)*256:c1+256,RX[i]=(Math.imul(C[i],0x9E3779B1)>>>${32 - O.rn.tb})+(i<<${O.rn.tb});`;
-  s += `bo=${O.boost ? `(1+${O.boost[0]}*Math.exp(-l/${O.boost[1]}))/${O.lr}` : `1/${O.lr}`}${SP && SP.f !== 1 ? `*(l<Lp?${SP.f}:1)` : ''};`;
+  s += `bo=${O.boost ? `(1+${O.boost[0]}*Math.exp(-l/${O.boost[1]}))/${O.lr}` : `1/${O.lr}`};`;
   s += `for(v=1;v<256;){Cz=Math.clz32(v);Mv=(E>>Cz-23)==v&&G;`;
   // renormalise the rANS state before each bit
   if (mode === 'dec') s += `for(;T<${1 << (ANS_BITS - 8)};)T=T*${nsym(O)}+I[R++];`;
@@ -189,13 +193,13 @@ export function body(O, L, mode) {
   // APMs
   s += `x=Math.log(S/(${t}-S))*2+16;x=x<0?0:x>31.99?31.99:x;y=x|0;x-=y;a=v*33+y;c=(v+256*c1)*33+y;` +
     `U=(S/${t}${aw === 1 ? '' : '*' + aw}+${(4 - aw) / 2}*(A1[a]*(1-x)+A1[a+1]*x+A2[c]*(1-x)+A2[c+1]*x))/4*${t}|1;`;
+  // sp: the first Lp bytes are the priming text: its bits are read, not decoded (the renormalisation above has nothing to do until then)
   s += mode === 'dec' ? (SP ? `l<Lp?B=Pr.charCodeAt(l)>>Cz-24&1:(B=T%${t}<U,T=T%${t}+(B?U:${t}-U)*(T>>${P + 1})-!B*U);` : `B=T%${t}<U;T=T%${t}+(B?U:${t}-U)*(T>>${P + 1})-!B*U;`)
     : `${SP ? 'l<Lp||' : ''}Y.push(U);B=Z[l]>>Math.clz32(v)-24&1;`;
-  const AU = `A1[a]+=(B-A1[a])*(1-x)/${A.r1};A1[a+1]+=(B-A1[a+1])*x/${A.r1};A2[c]+=(B-A2[c])*(1-x)/${A.r2};A2[c+1]+=(B-A2[c+1])*x/${A.r2};`;
-  s += SP && !SP.apm ? `l<Lp||(${AU.slice(0, -1).replaceAll(';', ',')});` : AU;   // sp.apm = 0: the APMs do not learn from the priming text
+  s += `A1[a]+=(B-A1[a])*(1-x)/${A.r1};A1[a+1]+=(B-A1[a+1])*x/${A.r1};A2[c]+=(B-A2[c])*(1-x)/${A.r2};A2[c+1]+=(B-A2[c+1])*x/${A.r2};`;
   if (O.em) s += `Er+=(Math.abs(B-U/${t})-Er)*.05;`;
   // updates: layer 1 against each mixer's own output, layer 2 against the mixed probability
-  s += `for(y=B-S/${t},q=${SP && !SP.mix ? `l<Lp?${NM}:0` : 0};q<${NM};q++){for(x=${O.fe ? `((B-(j=1/(1+Math.exp(-mo[q]))))+(j-S/${t})*${O.fe})` : '(B-1/(1+Math.exp(-mo[q])))'}*bo${O.sb ? `*(1+${O.sb[0]}/(1+(Sc[mb[q]/${NIN}]=Sc[mb[q]/${NIN}]+1)/${O.sb[1]}))` : ''},a=mb[q],i=${O.ue ? `x*x<${+((O.ue / O.lr) ** 2).toPrecision(2)}?${NIN}:0` : 0};i<${NIN};i++)Wt[a+i]+=s[i]*x;Wm[${O.l2 ? 'Mw+' : ''}q]+=mo[q]*y/${O.lr2}}`;
+  s += `for(y=B-S/${t},q=0;q<${NM};q++){for(x=${O.fe ? `((B-(j=1/(1+Math.exp(-mo[q]))))+(j-S/${t})*${O.fe})` : '(B-1/(1+Math.exp(-mo[q])))'}*bo${O.sb ? `*(1+${O.sb[0]}/(1+(Sc[mb[q]/${NIN}]=Sc[mb[q]/${NIN}]+1)/${O.sb[1]}))` : ''},a=mb[q],i=${O.ue ? `x*x<${+((O.ue / O.lr) ** 2).toPrecision(2)}?${NIN}:0` : 0};i<${NIN};i++)Wt[a+i]+=s[i]*x;Wm[${O.l2 ? 'Mw+' : ''}q]+=mo[q]*y/${O.lr2}}`;
   if (O.pk) {
     s += `for(i=0;i<${n};i++)a=F[i],c=a*2+4,D[a]+=(B*65536-D[a]<<13)/((K[c]+=K[c]<${O.mc})+1/${O.mbc})>>13;`;
     if (O.dual) s += `for(i=0;i<${nd};i++)a=F[i<${nh}?i:${nh + 1}]+1,c=a*2+3,D[a]+=(B*65536-D[a])/((K[c]+=K[c]<${O.dual})+1.5)|0;`;
@@ -211,8 +215,7 @@ export function body(O, L, mode) {
   return s;
 }
 
-// prime (O.sp, self-priming): the text the decoder runs its model over before the payload: the decoder's own inflated text, which the
-// page has anyway (the loader hands it to the decoder as D). It must be ASCII: the page reads it back through Response.text() (UTF-8).
+// prime (O.sp): the text the model runs over before the payload (primeText of the decoder). ASCII only: the page reads it back from a JS string.
 export function encode(bytes, O, prime = '') {
   O = { ...DEF, ...O };   // encode() and body() both expand the presets
   const Y = [];
@@ -230,10 +233,9 @@ export function decoderJS(O, lens, tail = '(0,eval)(J)', xf = false) {
   const L = lens.reduce((a, b) => a + b, 0);
   const b = body(O, L, 'dec');
   if (/\b(W\d|J)\b/.test(b)) throw new Error('sardine: the decoder body declares a name the page exports (W<n> or J)');
-  // sp (self-priming): the model's closure reads its own source text (Function.prototype.toString: the exact source slice) as the priming text;
-  // sp.ld = 'g' instead hands the whole inflated text over from the loader as D (costs loader bytes; research)
-  const SPF = O?.sp && O.sp.ld !== 'g';
-  let s = `I=[...j.text].map(c=>M[c]-(M[c]>13)${O?.nul ? '' : '-1'});(${SPF ? 'function Pf(){' : O?.sp ? 'Pr=>{' : '()=>{'}${b}`;
+  // sp: the closure is kept in the global P, so the body can read its own source (P+'') as the priming text. (A named function expression,
+  // `function Pf(){..}`, is as short but decoded strong 2 pages 1.7x slower in Chrome 160; the arrow is as fast as without sp.)
+  let s = `I=[...j.text].map(c=>M[c]-(M[c]>13)${O?.nul ? '' : '-1'});(${O?.sp ? 'P=' : ''}()=>{${b}`;
   let off = 0;
   // sp: o holds the priming text first, so every part starts Lp later; the last part runs to the end of o
   const rg = (a, len, last) => (O?.sp ? (last ? (a ? `Lp+${a}` : 'Lp') : `${a ? `Lp+${a}` : 'Lp'},Lp+${a + len}`) : `${a},${a + len}`);
@@ -244,7 +246,7 @@ export function decoderJS(O, lens, tail = '(0,eval)(J)', xf = false) {
     else s += `W${i - 1 - !!xf}=o.slice(${rg(off, len, last)});`;
     off += len;
   });
-  s += `})(${O?.sp && !SPF ? 'D' : ''});`;
+  s += `})();`;
   if (O?.terse && hasTerser) {   // strong mode: terser's name mangling over the generated decoder (the globals I, J, W<n> stay). Mangle only: its compress step
     // saves nothing after deflate and makes the decoder about 70 % slower in Chrome (measured on Set-A: 5.6 s against 3.3 s)
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sardine-t-'));
@@ -254,17 +256,14 @@ export function decoderJS(O, lens, tail = '(0,eval)(J)', xf = false) {
       s = fs.readFileSync(path.join(tmp, 'o.js'), 'utf8').replace(/;?\s*$/, ';');
     } finally { fs.rmSync(tmp, { recursive: true }); }
   }
-  // sp.dict (research): a fixed text the model is primed on too; it ships in the decoder as a comment (after terser, which drops comments)
-  if (O?.sp?.dict) s = O.sp.ld === 'g' ? `/*${O.sp.dict}*/${s}` : s.replace(/\(function [\w$]*\(\)\{/, (m) => `${m}/*${O.sp.dict}*/`);   // inside the closure: its source is the priming text
   return s + tail;
 }
 
-// the priming text the page's decoder sees (sp): the source of its closure `function ...(){...}` (or, for sp.ld = 'g', the inflated text src)
-export function primeText(dec, O, src) {
+// the priming text the page's decoder reads (sp): the source of its closure `()=>{...}`, which the decoder keeps in P
+export function primeText(dec, O) {
   if (!O.sp) return '';
-  if (O.sp.ld === 'g') return src;
-  const a = dec.indexOf('(function') + 1, e = dec.lastIndexOf('})()') + 1;
-  if (a < 1 || e < a) throw new Error('sardine: no decoder closure to prime on');
+  const a = dec.indexOf('(P=()=>{') + 3, e = dec.lastIndexOf('})()') + 1;
+  if (a < 3 || e < a) throw new Error('sardine: no decoder closure to prime on');
   return dec.slice(a, e);
 }
 
@@ -365,9 +364,9 @@ export function deflateBlocks(js, { useZopfli = false } = {}) {
 // the page loader: builds M (page char -> byte; U+FFFD is a NUL the parser replaced), inflates #k and runs it
 // K: one shift for the whole stream, or (strong 2) an array of shifts, one per class; sh: the class selector `>>10`, `%3`, `&1` (a number n means `>>n`)
 // (a two-class table is written as the shorter of `(sel?B:A)` and `[A,B][sel]`; the class index is b++ at the position 256 + p)
-export const loader = (K, sh, sp = false) => {
+export const loader = (K, sh) => {
   const sel = typeof sh === 'number' ? `>>${sh}` : sh, t = Array.isArray(K) ? K : null;
   const shift = !t ? (K ? `+${K}` : '') : t.length === 2 && /^(>>|&)/.test(sel) ? `+(b++${sel}?${t[1]}:${t[0]})` : `+[${t}][b++${sel}]`;
   return `for(d=new TextDecoder('windows-1252'),M={'\\ufffd':0},b=0;b<256;b++)M[d.decode(new Uint8Array([b]))]=b;` +
-    `new Response(new Blob([new Uint8Array([...k.text].map(c=>M[c]${shift}))]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text().then(${sp === 'g' ? 't=>(0,eval)(D=t)' : sp ? 'D=>eval(D)' : 'eval'})`;
+    `new Response(new Blob([new Uint8Array([...k.text].map(c=>M[c]${shift}))]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text().then(eval)`;
 };

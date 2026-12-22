@@ -30,7 +30,7 @@ export function decodeBigPage(pg) {
   if (end < 0) throw new Error('decode: no (0,eval)(J) tail in the decoder');
   const nb = [...body.matchAll(/\bW(\d+)=/g)].length, ws = Array.from({ length: nb }, (_, i) => 'W' + i);
   const t0 = performance.now();
-  const got = new Function('j', 'M', 'D', `var I,J${ws.map((w) => ',' + w).join('')};${body};return [J${ws.map((w) => ',' + w).join('')}]`)({ text }, M, dec);   // D: the inflated decoder text (self-priming reads it)
+  const got = new Function('j', 'M', `var I,J${ws.map((w) => ',' + w).join('')};${body};return [J${ws.map((w) => ',' + w).join('')}]`)({ text }, M);
   return { js: Buffer.from(got[0], 'utf8'), blobs: got.slice(1), tail: dec.slice(end), ms: Math.round(performance.now() - t0) };
 }
 
