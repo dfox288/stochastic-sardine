@@ -70,7 +70,8 @@ Page bytes, no HTML head, no tuning, terser and zopfli on `PATH`. Percentages ag
 | our unreleased 64k intro (JS + wasm + music) | 286,742 | 71,697 | 66,698 (-7.0 %) | 61,073 (-14.8 %) | **59,812 (-16.6 %)** |
 
 The price is decode time. In headless Chrome on an M5 Max, Mashi decodes Set-A in 1.25 s and `--strong3` in 4.34 s; our intro
-takes 1.71 s against 5.71 s. Mashi's decoder is WebAssembly with SIMD, Sardine's is JavaScript. Plan for several times that on
+takes 1.71 s against 5.71 s. `--strong4` adds a quarter to a half again (Set-A 7.8 s against 5.5 s for `--strong3` in a noisier
+run, median of five loads; see `docs/models.md`). Mashi's decoder is WebAssembly with SIMD, Sardine's is JavaScript. Plan for several times that on
 a compo PC. `node bench/run.mjs` reproduces the Sardine numbers for the open inputs.
 
 In a zip (js13k, Dante, Sardine 0.2.0): the shipped page 13,312 B, roadroller 13,460 B, Sardine `--js13k --tune --zip`

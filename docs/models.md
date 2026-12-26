@@ -187,9 +187,10 @@ The loads of one page spread widely (up to a factor of two), so read the percent
 digit; the absolute times are higher than the ones in the README, which are from a quieter run. Memory: the typed arrays grow from
 870 to 965 MB on the 190-290 KB inputs, and the browser's peak by about 120 MB (1.48 to 1.60 GB over all its processes).
 
-Prior art: cache and locality language models of program text (Kuhn and De Mori, "A cache-based natural language model for speech
-recognition", 1990; Tu, Su and Devanbu, "On the Localness of Software", 2014); scope-aware identifier coding in JavaScript
-compressors (JSZap, Burtscher et al., 2010); PAQ8's column and record contexts and mixer selector contexts (Matt Mahoney and
+Prior art: cache and locality language models (Kuhn and De Mori, "A cache-based natural language model for speech recognition",
+IEEE PAMI 12(6), 1990; for program text, Tu, Su and Devanbu, "On the localness of software", FSE 2014); identifiers coded through
+separate local and global symbol tables in a JavaScript compressor (Burtscher, Livshits, Sinha and Zorn, "JSZap: compressing
+JavaScript code", USENIX WebApps 2010); PAQ8's column and record contexts and mixer selector contexts (Matt Mahoney and
 contributors), which key statistics to a position in the structure. None of these, as far as we know, hashes a context with the
 start of the current scope inside a context-mixing coder; we would not be surprised if something does.
 
