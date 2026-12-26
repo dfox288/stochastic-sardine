@@ -18,7 +18,7 @@ Node 20 or later, no dependencies.
 ```sh
 sardine intro.js -o intro.html                        # big mode
 sardine intro.js --bin music.wasm -o intro.html       # + a blob, arrives as W0 (Uint8Array)
-sardine intro.js --strong3 -o intro.html              # the strongest model, for 64k intros
+sardine intro.js --strong4 -o intro.html              # the strongest model, for 64k intros
 sardine game.js --js13k --tune --zip game.zip -o index.html
 ```
 
@@ -30,7 +30,7 @@ Not on npm yet: from a checkout run `node bin/sardine.mjs` (or `npm link`). API:
 | `-o, --out <file>` | the page to write |
 | `--bin <file>` | a blob, delivered as a `Uint8Array` in `W0` (then `W1`, ...). Repeatable. `--wasm` is the same. |
 | `--head <file>` | HTML before the scripts: doctype, title, style, canvas |
-| `--strong`, `--strong2`, `--strong3` | a larger model, see below |
+| `--strong`, `--strong2`, `--strong3`, `--strong4` | a larger model, see below |
 | `--tune [n]` | search the model options on this input (minutes); writes `<out>.params.json` |
 | `--params <file>` | start from a saved `.params.json` |
 | `--xform` | byte-exact transforms (SVG path deltas, long strings moved), kept only if the page gets smaller |
@@ -51,6 +51,7 @@ Every page is decoded again in node and compared with the input byte for byte be
 | `--strong` | 30 KB and up | 0.3-0.7 % smaller, decodes ~25 % slower |
 | `--strong2` | 70 KB and up | 2-4 % smaller, decodes ~1.6x slower, ~590 MB while decoding |
 | `--strong3` | 64k intros; scales itself down on smaller inputs | 1-10 % smaller (8-10 % on 230-290 KB), decodes ~2.3x slower, ~740 MB while decoding |
+| `--strong4` | 64k intros with minified JS or GLSL, when the bytes are worth the wait | another 0.4-2.1 % under `--strong3`, decodes 20-45 % slower than `--strong3`, about 100 MB more while decoding |
 
 The strong models use `terser` and `zopfli` on the decoder when they are on `PATH` (optional, about 100 B). What each model
 adds and how it was measured: [docs/models.md](docs/models.md).
@@ -60,13 +61,13 @@ adds and how it was measured: [docs/models.md](docs/models.md).
 Page bytes, no HTML head, no tuning, terser and zopfli on `PATH`. Percentages against the smallest Mashi 0.1.7 page
 (`--no-progress-bar`):
 
-| input | raw | Mashi 0.1.7 | Sardine default | Sardine `--strong3` |
-|---|---|---|---|---|
-| [Set-A](https://github.com/ukonpower/set-a) (ukonpower; MIT) | 232,146 | 43,427 | 40,339 (-7.1 %) | **36,720 (-15.4 %)** |
-| [Decompress of Empty](https://github.com/ukonpower/Decompress_of_Empty) (ukonpower; MIT) | 190,767 | 48,058 | 45,479 (-5.4 %) | **42,965 (-10.6 %)** |
-| [Dante](https://github.com/SalvatorePreviti/js13k-2022) (Salvatore Previti, js13k 2022; MIT) | 37,206 | 14,444 | 13,647 (-5.5 %) | **13,488 (-6.6 %)** |
-| [0mix](https://github.com/0b5vr/0mix) (0b5vr; CC BY-NC 4.0) | 234,625 | 48,062 | 43,707 (-9.1 %) | **39,502 (-17.8 %)** |
-| our unreleased 64k intro (JS + wasm + music) | 286,742 | 71,697 | 66,662 (-7.0 %) | **61,136 (-14.7 %)** |
+| input | raw | Mashi 0.1.7 | Sardine default | Sardine `--strong3` | Sardine `--strong4` |
+|---|---|---|---|---|---|
+| [Set-A](https://github.com/ukonpower/set-a) (ukonpower; MIT) | 232,146 | 43,427 | 40,340 (-7.1 %) | 36,643 (-15.6 %) | **36,135 (-16.8 %)** |
+| [Decompress of Empty](https://github.com/ukonpower/Decompress_of_Empty) (ukonpower; MIT) | 190,767 | 48,058 | 45,458 (-5.4 %) | 42,893 (-10.7 %) | **42,544 (-11.5 %)** |
+| [Dante](https://github.com/SalvatorePreviti/js13k-2022) (Salvatore Previti, js13k 2022; MIT) | 37,206 | 14,444 | 13,592 (-5.9 %) | 13,415 (-7.1 %) | **13,357 (-7.5 %)** |
+| [0mix](https://github.com/0b5vr/0mix) (0b5vr; CC BY-NC 4.0) | 234,625 | 48,062 | 43,657 (-9.2 %) | 39,418 (-18.0 %) | **38,974 (-18.9 %)** |
+| our unreleased 64k intro (JS + wasm + music) | 286,742 | 71,697 | 66,698 (-7.0 %) | 61,073 (-14.8 %) | **59,812 (-16.6 %)** |
 
 The price is decode time. In headless Chrome on an M5 Max, Mashi decodes Set-A in 1.25 s and `--strong3` in 4.34 s; our intro
 takes 1.71 s against 5.71 s. Mashi's decoder is WebAssembly with SIMD, Sardine's is JavaScript. Plan for several times that on
@@ -97,7 +98,7 @@ JS only.
 Both modes are bitwise context-mixing coders, PAQ style, feeding a binary rANS coder. The decoder is generated from the model
 options, and the encoder runs that same generated code, so the two cannot drift. Most of the gain over other web packers comes
 from grammar contexts (a bracket parser that runs over JS and the GLSL inside its strings, so `vec3(` and `mix(` get their own
-statistics), two layers of mixing, 8-bit output and per-input tuning. Details: [docs/models.md](docs/models.md).
+statistics), scope-local contexts in `--strong4`, two layers of mixing, 8-bit output and per-input tuning. Details: [docs/models.md](docs/models.md).
 
 ## Credits
 

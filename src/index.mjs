@@ -2,16 +2,16 @@
 //   packBig(js, blobs, opts)  -> { page, params, sizes }      raw-size page (64k class), the big model (sardine.mjs)
 //   packJs13k(js, opts)       -> { page, zip, params, sizes } zip-measured page (js13k), the js13k model (sardine13k.mjs)
 //   decodeBigPage / decodeJs13kPage: node decoders that return what a browser would run
-import { packBytes, boostFor, strong3For, page as bigPage, headWithMeta, DEFAULT_PARAMS, STRONG_PARAMS, STRONG2_PARAMS, STRONG3_PARAMS, SPACE, SPACE2, SPACE3, onloadTail, hasTerser, hasZopfli } from './big.mjs';
+import { packBytes, boostFor, strong3For, strong4For, page as bigPage, headWithMeta, DEFAULT_PARAMS, STRONG_PARAMS, STRONG2_PARAMS, STRONG3_PARAMS, STRONG4_PARAMS, SPACE, SPACE2, SPACE3, SPACE4, autoCb, onloadTail, hasTerser, hasZopfli } from './big.mjs';
 import { pack as pack13 } from './sardine13k.mjs';
 import { zipSegments } from './zip.mjs';
-import { tuneBig, tuneJs13k, JS13K_START } from './tune.mjs';
+import { tuneBig, tuneJs13k, findScopes, JS13K_START } from './tune.mjs';
 import { decodeBigPage, decodeJs13kPage } from './decode.mjs';
 import { forward as xfForward } from './xform.mjs';
 import { searchNames, renameWith } from './search.mjs';
 
 export { searchNames, renameWith };
-export { decodeBigPage, decodeJs13kPage, DEFAULT_PARAMS, STRONG_PARAMS, STRONG2_PARAMS, STRONG3_PARAMS, JS13K_START };
+export { decodeBigPage, decodeJs13kPage, DEFAULT_PARAMS, STRONG_PARAMS, STRONG2_PARAMS, STRONG3_PARAMS, STRONG4_PARAMS, JS13K_START };
 
 export class SardineError extends Error {}
 
@@ -32,17 +32,18 @@ const sameBytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0
  * xform: byte-exact transforms (SVG path deltas, long strings moved behind the code), each kept only if the finished page gets smaller;
  *   the page then is never larger than without. Tuning, when asked for, runs after that choice. Big mode only.
  * strong: true = the stronger model (STRONG_PARAMS; `params` are laid over it): smaller pages, about 25 % slower to decode; 2 = strong 2
- *   (STRONG2_PARAMS): smaller again and slower again; 3 = strong 3 (STRONG3_PARAMS, cut down for small inputs). All use terser and
+ *   (STRONG2_PARAMS): smaller again and slower again; 3 = strong 3 (STRONG3_PARAMS, cut down for small inputs);
+ *   4 = strong 4 (STRONG4_PARAMS, strong 3 plus scope-local contexts; params.lp is searched when not given). All use terser and
  *   zopfli when they are on PATH (sizes.tools says which); without them the page is a little larger.
  */
 export async function packBig(js, blobs = [], { head = '', params, strong = false, tune = false, onload = false, verify = true, workers, xform = false, boost = true, search = false, names, log = () => {} } = {}) {
   let j = checkJs(js);
   const bl = blobs.map((b) => Buffer.from(b));
   // boost stages (big.mjs boostFor): added to the presets by input size; explicit params (a .params.json, the API) are used as given
-  const nIn = j.length + bl.reduce((a, b) => a + b.length, 0), bo = boost && strong !== 3 ? boostFor(strong === 2 ? 2 : strong ? 1 : 0, nIn) : {};
+  const nIn = j.length + bl.reduce((a, b) => a + b.length, 0), bo = boost && strong !== 3 && strong !== 4 ? boostFor(strong === 2 ? 2 : strong ? 1 : 0, nIn) : {};
   if (strong) {
     // strong 3 carries its own mixer options and is cut down by input size (strong3For); boost: false gives the full preset at any size
-    params = { ...(strong === 3 ? (boost ? strong3For(nIn) : STRONG3_PARAMS) : strong === 2 ? STRONG2_PARAMS : STRONG_PARAMS), ...bo, ...(params || {}) };
+    params = { ...(strong === 4 ? (boost ? strong4For(nIn) : STRONG4_PARAMS) : strong === 3 ? (boost ? strong3For(nIn) : STRONG3_PARAMS) : strong === 2 ? STRONG2_PARAMS : STRONG_PARAMS), ...bo, ...(params || {}) };
     if (!hasTerser) log('strong: terser is not on PATH; the decoder names are not mangled (about 50 B larger)');
     if (!hasZopfli) log('strong: zopfli is not on PATH; the decoder is deflated with zlib (about 45 B larger)');
   } else if (!params) params = { ...DEFAULT_PARAMS, ...bo };
@@ -67,6 +68,11 @@ export async function packBig(js, blobs = [], { head = '', params, strong = fals
     const r = packBytes(bytes, lens, P, { onload, xf });
     return { X, xf, bytes, lens, r, score: r.blob.length + r.z.length };
   };
+  // strong 4: the scope depths, searched once on the input as it is (before any transform), unless the params name them
+  if (params?.x?.includes('loc') && !params.lp) {
+    const bytes = Buffer.concat([j, ...bl]);
+    params = { ...params, lp: await findScopes(bytes, [j.length, ...bl.map((b) => b.length)], { cb: autoCb(bytes.length), ...params }, { workers, log }) };
+  }
   let which = null;
   if (xform) {
     let best = build(null, true).score;
@@ -94,7 +100,7 @@ export async function packBig(js, blobs = [], { head = '', params, strong = fals
   let r = r0, pg = bigPage(head, r);
   const sizes = { input: j.length + bl.reduce((a, b) => a + b.length, 0), page: pg.length, untuned: pg.length };
   if (tune) {
-    const O = await tuneBig(bytes, lens, r.O, { rounds: tune, workers, log, space: strong === 3 ? SPACE3 : strong === 2 ? { ...SPACE, ...SPACE2 } : SPACE });
+    const O = await tuneBig(bytes, lens, r.O, { rounds: tune, workers, log, space: strong === 4 ? SPACE4 : strong === 3 ? SPACE3 : strong === 2 ? { ...SPACE, ...SPACE2 } : SPACE });
     const rt = packBytes(bytes, lens, O, { onload, xf }), pt = bigPage(head, rt);
     sizes.tuned = pt.length;
     if (pt.length < pg.length) { r = rt; pg = pt; sizes.page = pt.length; }

@@ -43,6 +43,9 @@ export const DEF = {
 //         agree with it, an adaptive map (rate 1/r) of (run length, the bit it predicts) is one more mixer input
 //   ue    skip a layer-1 weight update whose step is smaller than ue / lr (most bits are predicted well: nothing to learn, time saved)
 //   nul   radix-255 digits (see nsym)
+// Strong-4 extras (research 2026-12-26; opt-in the same way, see STRONG4_PARAMS in big.mjs):
+//   x     loc: scope-local contexts and declared-locals mask (see XA); lp [a, b]: its bracket depths
+//   w32   layer-1 weights as Float32 (less memory)        gl  one let for the decoder's declarations
 // Self-priming (research 2026-12-22; opt-in the same way, on in the strong 2 and strong 3 presets):
 //   sp    before the payload, the model runs over its own source text (the decoder closure P, read with Function.prototype.toString,
 //         which gives the exact source slice) as if it had coded it, then decodes. The encoder primes on the same text (primeText).
@@ -98,7 +101,23 @@ export const XA = {
   // Context 1 = the same since the statement began (ks). "brk-1" is the bracket context alone.
   brk: { xs: 'let KB=[0],ks=0', xu: 'iw[c]&&iw[c2]||(KB[d]=H(KB[d]|0,a=sk>>6&63),ks=H(ks,a));(c==40||c==91||c==123)&&(KB[d]=0);(c==59||c==123||c==125)&&(ks=0);',
     xc: ['H(H(KB[d]|0,sk&63),SW[d])', 'H(H(ks,sk&63),SW[d])'] },
+  // loc (strong 4, research 2026-12-26): scope-local statistics. Every context above keeps one set of counts for the whole file; a context hashed
+  // together with the position where the current scope began starts on fresh slots in each scope, so it learns that scope's own names and numbers.
+  // Scope marks: fs / f2 = where the last '}' / '{' was; fm = the last backtick (a template string, such as a shader); f4, f5 = the last '}' that
+  // left a bracket depth under lp[0] / lp[1] (block and function level; lp is per input, see findScopes in big.mjs; @0 and @1 stand for it here).
+  // lm = the single lower-case letters seen in this function so far, as a bit mask: the first sight of a local is its declaration, so the mask is
+  // the set of declared locals (which names can be used, and which comes next when a minifier names them in order). ln = the short lower-case name
+  // seen for the first time last in this function (SE: the seen set, keyed by name and function). Needs gram, num4 (nt), decl (ws), windir (w1),
+  // skel (pu, nn, nd). "Wd+nt" = the word or number typed so far.
+  loc: {
+    xs: 'let fs=0,f2=0,f4=0,f5=0,fm=0,lm=0,ln=0,wl=0,wf=0,SE=new Int32Array(65536)',
+    xu: 'iw[c]||Wd>74980&&Wd<94307&&ws!=46&&(lm|=1<<Wd/773);iw[c]?wl++||(wf=c):(Wd&&wl<3&&wf>96&&ws!=46&&(a=H(Wd,f5)&65535,SE[a]!=f5+1&&(SE[a]=f5+1,ln=Wd)),wl=0);c==125&&(fs=l,d<@0&&(f4=l,d<@1&&(f5=l,lm=0)));c==123&&(f2=l);c==96&&(fm=l);',
+    xc: ['H(Wd+nt,fs)', 'H(Wd+SW[d]*31,f4)', 'H(Wd+nt,f2)', 'H(c1+c2*256,f4)', 'H(Wd+nt,f5)', 'H(H(w1,Wd),f5)', 'H(nn*8+nd,SW[d]+SN[d]*31+f4)',
+      'H(lm,Wd+H(pu&255,SB[d]))', 'H(Wd+nt,fm)', 'H(ln,Wd+H(pu&255,SB[d]))'],
+  },
 };
+// the bracket depths of the loc preset when no lp is given
+export const LP_DEFAULT = Object.freeze([4, 3]);
 function expandX(O) {
   if (!O.x?.length) return O;
   const o = { ...O };
@@ -106,7 +125,7 @@ function expandX(O) {
   for (const nm0 of O.x) {
     const [nm, cut] = nm0.split('-'), X = XA[nm] && cut ? { ...XA[nm], xc: XA[nm].xc.filter((e, i) => !cut.split(',').includes(String(i))) } : XA[nm];   // "skel-2,3": the preset without its contexts 2 and 3
     if (!X) throw new Error(`sardine: unknown context preset ${JSON.stringify(nm)} (known: ${Object.keys(XA).join(', ')})`);
-    o.xs = [o.xs, X.xs].filter(Boolean).join(';'); o.xu = (o.xu || '') + (X.xu || ''); o.xc = [...(o.xc || []), ...(X.xc || [])];
+    o.xs = [o.xs, X.xs].filter(Boolean).join(';'); o.xu = (o.xu || '') + (X.xu || '').replace(/@([01])/g, (m, i) => (O.lp || LP_DEFAULT)[i]); o.xc = [...(o.xc || []), ...(X.xc || [])];
     o.xp = (o.xp || '') + (X.xp || ''); o.xi = [...(o.xi || []), ...(X.xi || [])];   // research hooks: per byte, and extra mixer inputs per bit
   }
   return o;
@@ -123,7 +142,7 @@ export function body(O, L, mode) {
   // mixer weight-set offsets: mc2 (24 sets), mo1 (768), c0 (256), o2h (1024)
   const MX = [...(O.mixs || [{ n: 24 }, { n: 768 }, { n: 256 }, { n: 1024 }]), ...(O.em ? [{ n: 24, e: '(Er*24>7?7:Er*24|0)*3+z' }] : [])], NM = MX.length;   // em: a mixer picked by the recent final error
   const OFF = MX.map((m, i) => MX.slice(0, i).reduce((a, b) => a + b.n, 0)), NSET = OFF[NM - 1] + MX[NM - 1].n, NW = NSET * NIN;
-  const A = O.apm, aw = A.w, SP = !!O.sp;
+  const A = O.apm, aw = A.w, SP = !!O.sp, WF = O.w32 ? 'Float32Array' : 'Float64Array';
   let s = '';
   s += `let ${SP ? `${mode === 'dec' ? "Pr=P+''," : ''}Lp=Pr.length,` : ''}i,j,q,a,c,v,B,S,U,x,y,z,l,R=0,T=0,Mv,Cz,c1,c2,M2i=0,Wd=0,bo,${O.em ? 'Er=.1,' : ''}${O.l2 ? 'Mw=0,' : ''}TS=new Float64Array(65536).map((a,i)=>Math.log((i*2+1)/(131071-i*2))),` +
     `o=new Uint8Array(${SP ? 'Lp+' : ''}${L}),C=new Int32Array(${nh}),F=new Int32Array(${n}),X=new Int32Array(${nd}),s=new Float64Array(${NIN}),` +
@@ -131,7 +150,7 @@ export function body(O, L, mode) {
       `p=new Uint${P > 16 ? 32 : 16}Array(${NT}).fill(${1 << (P - 1)}),k=new Uint8Array(${NT}),` +
       (O.dual ? `p2=new Uint16Array(${NT}).fill(32768),k2=new Uint8Array(${NT}),` : '') + (O.ck ? `ck=new Uint8Array(${NT}),` : '')) +
     (O.hist ? `${O.pk ? '' : `hb=new Uint8Array(${NT}),`}sm=new Float64Array(${nd * 256}).fill(.5),sn=new Uint16Array(${nd * 256}),` : '') +
-    `Wt=new Float64Array(${NW}),Wm=new Float64Array(${NM * (O.l2 ? 256 : 1)}).fill(${String(1 / NM).replace(/^0\./, '.')}),mo=new Float64Array(${NM}),mb=new Int32Array(${NM}),` +
+    `Wt=new ${WF}(${NW}),Wm=new Float64Array(${NM * (O.l2 ? 256 : 1)}).fill(${String(1 / NM).replace(/^0\./, '.')}),mo=new Float64Array(${NM}),mb=new Int32Array(${NM}),` +
     `G=0,Q=0,h=0,E=0,${O.match.rec ? 'Rb=0,' : ''}Hm=new Int32Array(${1 << O.match.hb}),` +
     (O.m2 ? `G2=0,Q2=0,h2=0,E2=0,Hn=new Int32Array(${1 << O.m2.hb}),pm=new Float64Array(64).fill(.5),km=new Uint8Array(64),` : '') +
     (O.gram ? `SB=[0],SW=[0],SN=[0],d=0,` : '') + (O.ind ? `t1=new Uint16Array(256),t2=new Uint16Array(65536),` : '') + (O.stw ? `f=0,fr=1,` : '') + (O.tok ? `ps=0,ss=0,` : '') +
@@ -139,6 +158,7 @@ export function body(O, L, mode) {
     `A1=new Float32Array(${256 * 33}).map((a,i)=>1/(1+Math.exp(8-i%33/2))),A2=new Float32Array(${65536 * 33}).map((a,i)=>1/(1+Math.exp(8-i%33/2))),` +
     (O.rn ? `RT=new Uint16Array(${nh}<<${O.rn.tb}),RX=new Int32Array(${nh}),RQ=new Int32Array(${nh}),rm=new Float64Array(${nh * 32}).fill(.5),` : '') +
     `SL=${JSON.stringify(sels)};` + (O.xs ? O.xs + ';' : '') + (O.sb ? `let Sc=new Float64Array(${NSET});` : '');
+  if (O.gl) s = s.replace(/;let /g, ',');   // gl: one let for all declarations (decoder golf, 11-15 B)
   s += `for(l=0;l<${SP ? 'Lp+' : ''}${L};l++){c1=l?o[l-1]:0;c2=l>1?o[l-2]:0;`;
   if (O.match.rec) s += `if(l){c=c1;Q&&(o[Q++]==c?G++:(G>${O.match.rec[0]}&&(Rb=${O.match.rec[1]}),G=Rb-->0?1:(Q=0)));h=h*${1 << O.match.sh}+c&${(1 << O.match.hb) - 1};G<2&&Hm[h]&&(Q=Hm[h],G=1);Hm[h]=l;`;
   else s += `if(l){c=c1;G=G&&o[Q]==c?(Q++,G+1):0;h=h*${1 << O.match.sh}+c&${(1 << O.match.hb) - 1};G||(G=+!!(Q=Hm[h]));Hm[h]=l;`;

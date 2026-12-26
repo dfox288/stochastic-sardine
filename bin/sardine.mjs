@@ -28,6 +28,8 @@ options
   --strong3          big mode: strong 2 plus parse-state contexts without the previous byte, a run map per context and searched mixer
                      selectors: 3.5-5.8 % smaller than --strong2 on 190-290 KB inputs, about 40 % slower to decode, ~150 MB more while
                      decoding. Cut down by input size (no run map under 96 KB); about equal to --strong2 under 30 KB.
+  --strong4          big mode: strong 3 plus contexts that restart in every scope and a declared-locals mask: smaller than --strong3 on
+                     inputs of minified code, slower to decode. Two bracket depths it needs are searched per input (seven extra packs).
   --xform            big mode: byte-exact transforms, each kept only if the page gets smaller (never larger): SVG path
                      coordinates as deltas, long strings moved behind the code. Helps inputs with SVG paths; costs 2-3 extra packs.
   --search [n]       big mode: search a renaming of the short names (JS names with terser on PATH, GLSL names in shader strings) by the coder's
@@ -76,6 +78,7 @@ function parse(argv) {
     else if (x === '--strong') a.strong = true;
     else if (x === '--strong2') a.strong = 2;
     else if (x === '--strong3') a.strong = 3;
+    else if (x === '--strong4') a.strong = 4;
     else if (x === '--no-boost') a.boost = false;
     else if (x === '--no-verify') a.verify = false;
     else if (x === '-q' || x === '--quiet') a.quiet = true;

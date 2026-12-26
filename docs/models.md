@@ -132,9 +132,70 @@ Decompress of Empty 1.09 / 2.84 / 3.79 s, Dante 0.25 / 0.58 / 0.70 s, 0mix 1.29 
 while decoding (the intro's page peaked at about 1.4 GB of browser memory, strong 2 at 1.2 GB). On a compo PC plan for several times
 the decode times above. Our unreleased 64k intro now ships with it: 3,275 B smaller than with strong 2, same pixels, same audio.
 
+## Strong 4 mode
+
+`--strong4` (big mode only; API: `packBig(js, blobs, { strong: 4 })`) is strong 3 with a model of **where it is**. Up to strong 3
+every context keeps one set of counts for the whole file, so the names and constants of one function are mixed with those of all
+others. It adds:
+
+- **scope-local contexts**: the word or number typed so far (and a few other contexts) hashed together with the position where the
+  current scope began: the last `}`, the last `{`, the last backtick (a shader in a template string), the last end of a block and of
+  a function. Each scope starts on fresh slots and learns its own statistics;
+- **a declared-locals mask**: which single lower-case letters this function has used so far. The first sight of a local is its
+  declaration, so this is the set of names that can be used; where a minifier names locals in order of declaration it also says which
+  name comes next;
+- **the last new local** of the function, for one- and two-letter names;
+- **a ninth mixer** whose weight set is picked by the statement's first word, the bracket kind, the last token and the word length.
+
+It drops what these make redundant or what no longer pays: the short match model (and with it the expected-bytes context), the
+statement-start context, one number context and a few sparse contexts, with retuned rates. Weights are Float32. Like strong 3 it is
+cut down by input size.
+
+**lp.** "End of a block" and "end of a function" are bracket depths, and which depths those are depends on how the input is wrapped
+(an outer IIFE or an array of shader strings shifts them). They are not fixed: when `params.lp` is not given, `packBig` packs the input
+once with each of seven candidates (`[2,1]` to `[7,6]`, and `[0,0]` = no depth-based scopes) on up to four threads, takes the smallest
+and writes it into the params, so a saved `.params.json` does not search again.
+
+What lp is worth (page bytes, terser and zopfli on `PATH`; "worst depth pair" leaves `[0,0]` out):
+
+| input | `--strong3` | strong 4, `[0,0]` | strong 4, worst depth pair | strong 4, searched |
+|---|---|---|---|---|
+| Set-A | 36,643 | 36,241 | 36,185 | 36,135 `[2,1]` |
+| Decompress of Empty | 42,893 | 42,645 | 42,587 | 42,544 `[6,5]` |
+| Dante (big mode) | 13,415 | 13,383 | 13,370 | 13,357 `[2,1]` |
+| 0mix | 39,418 | 39,115 | 39,082 | 38,974 `[7,6]` |
+| our unreleased 64k intro | 61,073 | 60,399 | 60,371 | 59,812 `[6,5]` |
+
+So the scope contexts help without any depth (`[0,0]`), the searched depths add up to 0.4 % on the open inputs and about 1 % on our
+intro, whose shader functions sit deeper than a fixed guess would look.
+
+**What it does not do.** It is a lexical guess, not a parser: the scopes are positions of brackets in the byte stream, and the mask
+only knows single lower-case letters. Hand-written, unminified code with long names gains less from the mask.
+
+**The cost.** Decode time in headless Chrome on an M5 Max, median of 5 loads (the fastest in brackets), against the 0.6.0 `--strong3`
+page of the same input:
+
+| input | `--strong3` 0.6.0 | `--strong4` | |
+|---|---|---|---|
+| Set-A | 5.5 s (4.9) | 7.8 s (7.4) | +41 % |
+| Decompress of Empty | 5.9 s (4.7) | 7.4 s (6.4) | +24 % |
+| Dante (big mode) | 1.1 s (1.0) | 1.6 s (1.4) | +43 % |
+| 0mix | 7.3 s (5.6) | 10.4 s (7.2) | +42 % |
+| our unreleased 64k intro | 9.4 s (7.2) | 11.3 s (10.0) | +20 % |
+
+The loads of one page spread widely (up to a factor of two), so read the percentages as "a quarter to a half longer", not to the
+digit; the absolute times are higher than the ones in the README, which are from a quieter run. Memory: the typed arrays grow from
+870 to 965 MB on the 190-290 KB inputs, and the browser's peak by about 120 MB (1.48 to 1.60 GB over all its processes).
+
+Prior art: cache and locality language models of program text (Kuhn and De Mori, "A cache-based natural language model for speech
+recognition", 1990; Tu, Su and Devanbu, "On the Localness of Software", 2014); scope-aware identifier coding in JavaScript
+compressors (JSZap, Burtscher et al., 2010); PAQ8's column and record contexts and mixer selector contexts (Matt Mahoney and
+contributors), which key statistics to a position in the structure. None of these, as far as we know, hashes a context with the
+start of the current scope inside a context-mixing coder; we would not be surprised if something does.
+
 ## Self-priming
 
-Every big-mode preset (default, `--strong`, `--strong2`, `--strong3`; option `sp`) primes the model before it decodes: the decoder
+Every big-mode preset (default, `--strong`, `--strong2`, `--strong3`, `--strong4`; option `sp`) primes the model before it decodes: the decoder
 runs its model over its own source text, updating it as if it had coded those bytes, and only then decodes the payload. The text is
 the decoder closure, which the page has anyway: the decoder keeps it in the global `P` and reads `P+''` (Function.prototype.toString
 returns the exact source text). The encoder primes on the same text, cut from the generated decoder (`primeText`). The decoder is

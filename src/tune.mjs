@@ -2,7 +2,8 @@
 //   big mode:   coordinate search over SPACE (big.mjs), score = coded bytes + deflated decoder
 //   js13k mode: seeded hill climbing over contexts, rates, features and weight sets, score = the segmented zip
 import { makePool } from './pool.mjs';
-import { SPACE } from './big.mjs';
+import os from 'node:os';
+import { SPACE, LP_CANDIDATES } from './big.mjs';
 import { DEF as DEF13 } from './sardine13k.mjs';
 
 const SCORES = new URL('./scores.mjs', import.meta.url);
@@ -29,6 +30,22 @@ export async function tuneBig(bytes, lens, base, { rounds = 2, workers, log = ()
     }
     if (!best.boost) delete best.boost;
     return best;
+  } finally {
+    await pool.close();
+  }
+}
+
+// The loc preset (strong 4) treats two bracket depths as block and function level (lp). Which depths those are is a property of how the input
+// is wrapped, so every candidate is packed once and the smallest wins (on a tie the earlier one). The winner is written into the params.
+export async function findScopes(bytes, lens, O, { workers, log = () => {} } = {}) {
+  const pool = makePool({ module: SCORES, fn: 'big', input: { bytes, lens }, workers: workers || Math.min(LP_CANDIDATES.length, 4, os.availableParallelism?.() || os.cpus().length) });
+  try {
+    const sizes = await Promise.all(LP_CANDIDATES.map((lp) => pool.score({ ...O, lp: [...lp] })));
+    let bi = 0;
+    sizes.forEach((z, i) => { if (z < sizes[bi]) bi = i; });
+    if (!Number.isFinite(sizes[bi])) throw new Error('sardine: no scope depths could be scored');
+    log(`scopes: lp = ${JSON.stringify(LP_CANDIDATES[bi])} (${sizes.map((z, i) => `${LP_CANDIDATES[i].join('/')} ${z}`).join(', ')})`);
+    return [...LP_CANDIDATES[bi]];
   } finally {
     await pool.close();
   }

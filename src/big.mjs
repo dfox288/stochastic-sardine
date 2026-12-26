@@ -88,6 +88,26 @@ export function strong3For(n) {
   if (n < 98304) delete P.rn;
   return P;
 }
+// Strong 4 (--strong4, opt-in; research 2026-12-26). Strong 3 with a model of where it is:
+//   loc    contexts hashed with the start of the current scope, a declared-locals mask and the last new local (see XA in sardine.mjs)
+//   mixs   a ninth mixer picked by the statement's first word, the bracket kind, the last token and the word length
+//   out    the short match model (m2) and with it mexp, the statement-start context (stw), the first number context, sparse contexts
+//   lp     the two bracket depths that loc treats as block and function level: searched per input (findScopes) and written into the params
+export const MIX_STMT = Object.freeze({ n: 4096, e: 'H(qf,SB[d]*256+(sk&63)*4+(tl<3?tl:3))>>>20' });
+export const STRONG4_PARAMS = Object.freeze({
+  ...STRONG3_PARAMS, m2: 0, stw: 0, x: ['num4-0', 'decl', 'windir', 'popped', 'path', 'stmt', 'arg1', 'skel', 'brk', 'loc'],
+  match: { hb: 22, sh: 4, cap: 15 }, apm: { r1: 160, r2: 52, w: 1 }, lr: 728, lr2: 6300, mbc: 42, sel: [0, 1, 3, 4, 6, 7, 13, 26, 33, 63, 136, 209, 356, 387, 2047],
+  mixs: [...STRONG3_PARAMS.mixs, MIX_STMT], w32: 1, gl: 1,
+});
+// cut down by input size the way strong 3 is
+export function strong4For(n) {
+  const P = { ...STRONG4_PARAMS };
+  if (n < 131072) { delete P.em; P.x = P.x.filter((x) => x !== 'brk'); }
+  if (n < 98304) delete P.rn;
+  return P;
+}
+// the depth pairs findScopes tries: [block, function]; 0 0 = no depth-based scopes (those contexts then count over the whole file)
+export const LP_CANDIDATES = Object.freeze([[2, 1], [3, 2], [4, 3], [5, 4], [6, 5], [7, 6], [0, 0]].map(Object.freeze));
 // --tune on a strong-3 model: the numeric space, the selector of each mixer (SEL3), and drop-one moves over presets, single contexts of
 // skel and sparse contexts (candidates follow the current best, so one round can drop one of each and the next round another)
 const dropCtx = (x, nm) => { const i = x.findIndex((y) => y.split('-')[0] === nm); if (i < 0) return []; const [, cut = ''] = x[i].split('-'), gone = cut ? cut.split(',') : [];
@@ -99,6 +119,15 @@ export const SPACE3 = {
   ...Object.fromEntries(STRONG3_PARAMS.mixs.map((m, i) => [`mixs.${i}`, Object.values(SEL3)])),
   x: (O) => [...['decl', 'windir', 'mexp', 'popped', 'path', 'arg1', 'wtk'].filter((nm) => O.x.includes(nm)).map((nm) => drop(O.x, nm)), ...dropCtx(O.x, 'skel'), ...dropCtx(O.x, 'brk'), ...dropCtx(O.x, 'num4')],
   sel: (O) => O.sel.map((v) => drop(O.sel, v)),
+};
+
+// --tune on a strong-4 model: the strong-3 space without the switches it has no code for, its ninth mixer, and lp
+const { l2: _l2, lin: _lin, 'match.rec': _rec, stw: _stw, ...SPACE3_BASE } = SPACE3;
+export const SPACE4 = {
+  ...SPACE3_BASE, 'mixs.8': [MIX_STMT, ...Object.values(SEL3).filter((m) => !/G2|E2/.test(m.e))], lp: LP_CANDIDATES,
+  ...Object.fromEntries(STRONG3_PARAMS.mixs.map((m, i) => [`mixs.${i}`, SPACE3[`mixs.${i}`].filter((c) => !/G2|E2/.test(c.e))])),
+  // loc reads decl's and windir's state: those two lose their context, not their preset
+  x: (O) => [...['popped', 'path', 'arg1'].filter((nm) => O.x.includes(nm)).map((nm) => drop(O.x, nm)), ...dropCtx(O.x, 'decl'), ...dropCtx(O.x, 'windir'), ...dropCtx(O.x, 'skel'), ...dropCtx(O.x, 'brk'), ...dropCtx(O.x, 'loc')],
 };
 
 // Boost stages (research 2026-12-19, options of the coder; packBig adds them to the presets by input size, see README "Boost stages"):

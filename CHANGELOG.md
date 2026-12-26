@@ -1,12 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
+- `--strong4` (big mode; API `packBig(js, blobs, { strong: 4 })`), opt-in: strong 3 plus a model of where it is. Contexts hashed with
+  the start of the current scope (so each function and block learns its own names and numbers), a mask of the single-letter locals
+  declared in the function, the last new local, and a ninth mixer picked by the statement. Smaller on all five bench inputs, -0.4 to
+  -2.1 % against `--strong3`, and slower to decode (about 20-45 % longer in headless Chrome, about 100 MB more while decoding). The default, `--strong`, `--strong2` and
+  `--strong3` pages are unchanged by this. Details, measurements and prior art in docs/models.md.
+- `params.lp`: the two bracket depths `--strong4` treats as block and function level. When not given, `packBig` searches them (seven
+  extra packs) and writes them into the params; `--tune` can move them.
+- New options of the coder: `w32` (mixer weights as Float32), `gl` (one `let` for the decoder's declarations); both on in strong 4 only.
+- The README table now shows 0.7.0 pages: the default and `--strong3` numbers moved with self-priming (below).
+- bench/run.mjs takes `--strong4`. Tests: test/strong4.test.mjs.
 - Self-priming (option `sp`, on in every big-mode preset): before the payload, the decoder runs its model over its own source text
   (the decoder closure, read back with Function.prototype.toString) as if it had coded it; the encoder primes on the same text. On the
-  bench -43 to -88 B per page with `--strong2` and `--strong3` (-0.1 to -0.6 %), -56 B on our 64k intro, +1 to -70 B with the default
+  bench -43 to -88 B per page with `--strong2` and `--strong3` (-0.1 to -0.6 %), -56 B on our 64k intro, +15 to -70 B with the default
   and `--strong` models; about 0.1 s more decode time. Pages with `sp: 0` are byte-identical to 0.6.0 (the goldens run with it).
-  `--tune` may turn it off. The decoder leaves one more global, `P`. Details in docs/models.md. The README tables are still 0.6.0.
+  `--tune` may turn it off. The decoder leaves one more global, `P`. Details in docs/models.md.
 - Tests: test/selfprime.test.mjs (goldens, the priming text is the closure's source, round trips in every mode with blobs,
   transforms and onload, a break-it with a priming text one byte off).
 
