@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { packBig, decodeBigPage, DEFAULT_PARAMS, STRONG_PARAMS } from '../src/index.mjs';
 import { packBytes } from '../src/big.mjs';
 import * as C from './corpus.mjs';
@@ -90,7 +91,7 @@ test('strong: --strong on the command line; --js13k --strong is refused', () => 
   try {
     const inp = path.join(dir, 'a.js'), out = path.join(dir, 'a.html');
     fs.writeFileSync(inp, C.glsl(8000));
-    const BIN = new URL('../bin/sardine.mjs', import.meta.url).pathname;
+    const BIN = fileURLToPath(new URL('../bin/sardine.mjs', import.meta.url));
     const r = spawnSync(process.execPath, [BIN, inp, '--strong', '-o', out], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /verified/);
