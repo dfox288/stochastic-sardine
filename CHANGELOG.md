@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.0
+
+- `--fetch` (big mode; API `packBig(js, blobs, { fetch: true })`), by [0b5vr](https://github.com/0b5vr) (#1): the page fetches its
+  own URL as bytes instead of reading its data from the DOM as text, as compeko and fetchcrunch do. The coded bytes then use all 256
+  values and the loader needs no character map, so pages are about 0.2 KB smaller, and the page needs no charset: it runs on servers
+  that send `charset=utf-8` (GitHub Pages), where pages without `--fetch` do not. From `file://` Chrome needs
+  `--allow-file-access-from-files`. The data ends up as text inside the loader's `<svg>`, which draws none of it (the empty
+  `<svg>` still takes its default 300x150 box until your JS removes it). `decodeBigPage` reads both kinds of page. Tests: test/fetch.test.mjs (round trips in every big mode, heads around a
+  change of the offset's digits, an edited page refused, and a headless-Chrome run under four charsets).
+- The CLI tests run on Windows (#2, by 0b5vr): paths from `fileURLToPath` instead of `URL.pathname`.
+- Contributors: a section in the README and `contributors` in package.json.
+
 ## 0.7.0
 
 - `--strong4` (big mode; API `packBig(js, blobs, { strong: 4 })`), opt-in: strong 3 plus a model of where it is. Contexts hashed with

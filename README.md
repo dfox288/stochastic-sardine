@@ -118,6 +118,10 @@ Blueberry), Squishy (Ferris) and [Mashi](https://github.com/datatrash/mashi) (Sa
 [fetchcrunch](https://github.com/subzey/fetchcrunch) (subzey), [pnginator](https://github.com/gasman/pnginator) (gasman),
 JsExe, and Tarhio's "On Compression of Parse Trees". Which idea came from where, in detail: [docs/models.md](docs/models.md).
 
+## Contributors
+
+- [0b5vr](https://github.com/0b5vr): `--fetch` (pages that fetch their own bytes, after compeko), and the CLI tests on Windows.
+
 ## How it was made
 
 Stochastic Sardine was built with an AI coding agent, and I want to be upfront about that. The research, the implementation
