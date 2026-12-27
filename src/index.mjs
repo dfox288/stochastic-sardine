@@ -36,7 +36,7 @@ const sameBytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0
  *   4 = strong 4 (STRONG4_PARAMS, strong 3 plus scope-local contexts; params.lp is searched when not given). All use terser and
  *   zopfli when they are on PATH (sizes.tools says which); without them the page is a little larger.
  */
-export async function packBig(js, blobs = [], { head = '', params, strong = false, tune = false, onload = false, verify = true, workers, xform = false, boost = true, search = false, names, log = () => {} } = {}) {
+export async function packBig(js, blobs = [], { head = '', params, strong = false, tune = false, onload = false, verify = true, workers, xform = false, boost = true, search = false, names, fetch = false, log = () => {} } = {}) {
   let j = checkJs(js);
   const bl = blobs.map((b) => Buffer.from(b));
   // boost stages (big.mjs boostFor): added to the presets by input size; explicit params (a .params.json, the API) are used as given
@@ -47,7 +47,8 @@ export async function packBig(js, blobs = [], { head = '', params, strong = fals
     if (!hasTerser) log('strong: terser is not on PATH; the decoder names are not mangled (about 50 B larger)');
     if (!hasZopfli) log('strong: zopfli is not on PATH; the decoder is deflated with zlib (about 45 B larger)');
   } else if (!params) params = { ...DEFAULT_PARAMS, ...bo };
-  if (/\bid\s*=\s*["']?[jk]\b/i.test(head)) throw new SardineError('the head must not use the element ids j or k (the page reads its data through them)');
+  if (fetch) params = { ...params, raw: 1 };
+  if (!fetch && /\bid\s*=\s*["']?[jk]\b/i.test(head)) throw new SardineError('the head must not use the element ids j or k (the page reads its data through them)');
   // names (--search / --names): a bijection of the short names, chosen by the coder's own size (names.mjs, search.mjs); the page then carries
   // the renamed program, which has the same structure (checked) and decodes to the renamed text
   let nameMap = null, nameSearch = null, jOrig = null;
@@ -106,7 +107,7 @@ export async function packBig(js, blobs = [], { head = '', params, strong = fals
     if (pt.length < pg.length) { r = rt; pg = pt; sizes.page = pt.length; }
   }
   if (xf) sizes.xform = X.used;
-  Object.assign(sizes, { tools: r.tools, coded: r.blob.length, decoder: r.z.length, loader: r.loader.length, head: Buffer.byteLength(headWithMeta(head), 'latin1') });
+  Object.assign(sizes, { tools: r.tools, coded: r.blob.length, decoder: r.z.length, loader: r.loader.length, head: Buffer.byteLength(fetch ? head : headWithMeta(head), 'latin1') });
   if (verify) {
     const d = decodeBigPage(pg);
     if (!sameBytes(d.js, j) || d.blobs.length !== bl.length || d.blobs.some((b, i) => !sameBytes(b, bl[i])))

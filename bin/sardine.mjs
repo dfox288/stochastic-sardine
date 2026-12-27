@@ -38,6 +38,7 @@ options
   --names <file>     big mode: apply a map from an earlier --search (names the program does not have are ignored).
   --onload           big mode: the JS runs after the page has loaded, so a window.onload it assigns would never fire;
                      with --onload the page calls it (about +40 B).
+  --fetch            big mode: the page fetches its own bytes: smaller, but file:// needs --allow-file-access-from-files.
   --zip <file>       js13k mode: also write the submission zip (index.html in a segmented deflate stream).
   --no-boost         big mode: leave out the boost stages (final-error mixer training, error mixer, layer-2 sets) that inputs of 40 KB and
                      more get by default; the page is then the same as with 0.3.0.
@@ -74,6 +75,7 @@ function parse(argv) {
     else if (x === '--search') a.search = /^\d+$/.test(argv[i + 1] || '') ? +argv[++i] : true;
     else if (x === '--names') a.names = need(i++, x);
     else if (x === '--onload') a.onload = true;
+    else if (x === '--fetch') a.fetch = true;
     else if (x === '--xform') a.xform = true;
     else if (x === '--strong') a.strong = true;
     else if (x === '--strong2') a.strong = 2;
@@ -100,6 +102,7 @@ if (!a.out) fail('no output file: give -o <out.html>');
 if (a.js13k && a.bins.length) fail('js13k mode takes JS only; --bin / --wasm need the default (big) mode');
 if (a.js13k && a.strong) fail('--strong is for big mode; the js13k model has its own --tune');
 if (!a.js13k && a.zip) fail('--zip belongs to js13k mode (add --js13k)');
+if (a.js13k && a.fetch) fail('--fetch is for big mode');
 if (a.js13k && a.xform) fail('--xform is for big mode');
 if (a.js13k && (a.search || a.names)) fail('--search and --names are for big mode');
 if (a.search && a.names) fail('--search and --names do not combine: use one');
@@ -119,7 +122,7 @@ try {
   const opts = { head, params, verify: a.verify, workers: a.workers, log };
   const r = a.js13k
     ? await packJs13k(js, { ...opts, tune: a.tune === true ? 600 : a.tune })
-    : await packBig(js, bins, { ...opts, strong: a.strong, xform: a.xform, onload: a.onload, boost: a.boost, search: a.search, names: a.names ? JSON.parse(read(a.names, 'names file').toString('utf8')) : undefined, tune: a.tune === true ? 2 : a.tune });
+    : await packBig(js, bins, { ...opts, strong: a.strong, xform: a.xform, onload: a.onload, fetch: a.fetch, boost: a.boost, search: a.search, names: a.names ? JSON.parse(read(a.names, 'names file').toString('utf8')) : undefined, tune: a.tune === true ? 2 : a.tune });
   fs.writeFileSync(a.out, r.page);
   if (a.zip) fs.writeFileSync(a.zip, r.zip);
   if (a.search && r.names) fs.writeFileSync(a.out.replace(/\.html?$/i, '') + '.names.json', JSON.stringify(r.names) + '\n');

@@ -23,7 +23,9 @@ const NSYM = 254, ANS_BITS = 28;
 export const sym2byte = (d) => (d + 1 < 13 ? d + 1 : d + 2);   // 0..253 -> 1..12, 14..255
 // nul (research 2026-12-19): radix 255, digits written as bytes 0..12, 14..255. The HTML parser turns a NUL in a script body into U+FFFD, which the
 // loader's map already reads back as 0 (the deflated decoder relies on the same); only CR cannot be carried. Saves 1 - log 254 / log 255 = 0.07 %.
-const nsym = (O) => (O.nul ? 255 : NSYM);
+// raw (--fetch): radix 256, the digits are the bytes: the page reads its own file, so no byte value is out of reach
+const nsym = (O) => (O.raw ? 256 : O.nul ? 255 : NSYM);
+const digit2byte = (O) => (O.raw ? (d) => d : O.nul ? (d) => (d < 13 ? d : d + 1) : sym2byte);
 
 export const DEF = {
   sel: [0, 1, 3, 6, 7, 13, 26, 57, 98, 193, 209, 396], P: 17, mc: 3, mbc: 69, lr: 1000, lr2: 500, cb: 21,
@@ -243,7 +245,7 @@ export function encode(bytes, O, prime = '') {
   new Function('Z', 'Y', 'Pr', body(O, bytes.length, 'enc'))(O.sp ? Buffer.concat([Buffer.from(prime, 'latin1'), bytes]) : bytes, Y, prime);
   const bits = new Uint8Array(bytes.length * 8);
   for (let i = 0, b = 0; i < bytes.length; i++) for (let j = 7; j >= 0; j--) bits[b++] = (bytes[i] >> j) & 1;
-  return Buffer.from(ransEncode(bits, Y, { radix: nsym(O), scaleBits: O.P + 1 }).map(O.nul ? (d) => (d < 13 ? d : d + 1) : sym2byte));
+  return Buffer.from(ransEncode(bits, Y, { radix: nsym(O), scaleBits: O.P + 1 }).map(digit2byte(O)));
 }
 
 // the decoder program (deflated into the page): base-254 digits from #j through M (built by the loader), then the parts
@@ -255,7 +257,7 @@ export function decoderJS(O, lens, tail = '(0,eval)(J)', xf = false) {
   if (/\b(W\d|J)\b/.test(b)) throw new Error('sardine: the decoder body declares a name the page exports (W<n> or J)');
   // sp: the closure is kept in the global P, so the body can read its own source (P+'') as the priming text. (A named function expression,
   // `function Pf(){..}`, is as short but decoded strong 2 pages 1.7x slower in Chrome 160; the arrow is as fast as without sp.)
-  let s = `I=[...j.text].map(c=>M[c]-(M[c]>13)${O?.nul ? '' : '-1'});(${O?.sp ? 'P=' : ''}()=>{${b}`;
+  let s = `${O?.raw ? '' : `I=[...j.text].map(c=>M[c]-(M[c]>13)${O?.nul ? '' : '-1'});`}(${O?.sp ? 'P=' : ''}()=>{${b}`;
   let off = 0;
   // sp: o holds the priming text first, so every part starts Lp later; the last part runs to the end of o
   const rg = (a, len, last) => (O?.sp ? (last ? (a ? `Lp+${a}` : 'Lp') : `${a ? `Lp+${a}` : 'Lp'},Lp+${a + len}`) : `${a},${a + len}`);
@@ -336,6 +338,24 @@ export function deflateClean(js, { useZopfli = false } = {}) {
   if (!best) throw new Error('sardine: no CR-free deflate found');
   return best;
 }
+
+// --fetch: any byte may stand in the page, so the shortest stream is taken as it is
+export function deflateRaw(js, { useZopfli = false } = {}) {
+  const cands = [];
+  for (const pad of BPADS) {
+    const buf = Buffer.from(pad + js, 'latin1');
+    if (useZopfli && hasZopfli) cands.push(zopfli(buf, pad ? 15 : ZOPFLI_I));
+    for (const level of [9, 8, 7, 6]) for (const memLevel of [9, 8]) for (const strategy of [0, 1]) cands.push(zlib.deflateRawSync(buf, { level, memLevel, strategy }));
+  }
+  const z = cands.filter((c) => !hazard(c)).sort((a, b) => a.length - b.length)[0];
+  if (!z || zlib.inflateRawSync(z).toString('latin1').replace(/^[; \n]+/, '') !== js) throw new Error('sardine: no usable deflate stream found');
+  return { z, pg: z, K: 0 };
+}
+
+// --fetch: the page fetches itself as bytes (as compeko and fetchcrunch do), so the charset it is served with does not matter.
+// The coded bytes start at `at`, the deflated decoder is the last `n` bytes. The decoder reads the digits from the global I
+export const fetchLoader = (at, n) => `<svg onload="fetch\`#\`.then(t=>t.bytes()).then(t=>new Response(new Blob([(I=t.slice(${at})).slice(-${n})])` +
+  `.stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()).then(eval)">`;
 
 // Strong 2 (O.kb): when one CR-free shift does not fit the whole stream (a deflate stream of 2 to 3 KB uses every byte value about 99 times
 // in 100), the shift depends on the position. The loader counts with `b` (256 after the table loop, so it needs no counter of its own;
