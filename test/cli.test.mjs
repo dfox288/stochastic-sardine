@@ -5,11 +5,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { decodeBigPage, decodeJs13kPage } from '../src/index.mjs';
 import { unzipOne } from '../src/zip.mjs';
 import * as C from './corpus.mjs';
 
-const BIN = new URL('../bin/sardine.mjs', import.meta.url).pathname;
+const BIN = fileURLToPath(new URL('../bin/sardine.mjs', import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sardine-test-'));
 const f = (n, data) => { const p = path.join(dir, n); if (data) fs.writeFileSync(p, data); return p; };
 const run = (...args) => spawnSync(process.execPath, [BIN, ...args], { encoding: 'utf8' });
