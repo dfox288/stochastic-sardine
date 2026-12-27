@@ -33,6 +33,7 @@ Not on npm yet: from a checkout run `node bin/sardine.mjs` (or `npm link`). API:
 | `--strong`, `--strong2`, `--strong3`, `--strong4` | a larger model, see below |
 | `--tune [n]` | search the model options on this input (minutes); writes `<out>.params.json` |
 | `--params <file>` | start from a saved `.params.json` |
+| `--fetch` | the page fetches its own bytes instead of reading them as text: about 0.2 KB smaller, but `file://` needs `--allow-file-access-from-files`. See below |
 | `--xform` | byte-exact transforms (SVG path deltas, long strings moved), kept only if the page gets smaller |
 | `--search [n]`, `--names <file>` | experimental: search a renaming of the short names (JS and GLSL) by the coder's own size, n rounds; apply a stored map. 0.03-0.08 % on the bench, see docs/names.md |
 | `--onload` | call `window.onload` if your JS assigned one (your JS runs after the page has loaded) |
@@ -83,6 +84,9 @@ In a zip (js13k, Dante, Sardine 0.2.0): the shipped page 13,312 B, roadroller 13
 JS with a global `eval` after the page has loaded, so use `--onload` or call your entry point directly. It leaves the globals
 `d`, `M`, `b`, `I`, `J`, `P` and `W0`, `W1`, ... behind, and the head must not use the element ids `j` or `k`. The page is read as
 windows-1252, so the head needs `<meta charset=windows-1252>`. Works from `file://`.
+
+**`--fetch`.** The page fetches its own URL as bytes, so it needs no charset. Use it on servers that send `charset=utf-8`, such as
+GitHub Pages: the header overrides the `<meta>` and pages without `--fetch` do not run there.
 
 **js13k mode.** The decoder runs while the page is parsed and `eval`s your JS in the global scope, so `onload` still fires.
 JS only.

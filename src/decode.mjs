@@ -11,6 +11,11 @@ function charMap() {   // page char -> byte, as the loader builds it (U+FFFD: a 
 /** Big-mode page -> { js: Buffer (UTF-8 of J), blobs: Uint8Array[], ms } */
 export function decodeBigPage(pg) {
   const s = Buffer.from(pg).toString('latin1');
+  const f = s.match(/<svg onload="fetch`#`[^"]*I=t\.slice\((\d+)\)\)\.slice\(-(\d+)\)[^"]*">/);
+  if (f) {   // --fetch: the page reads its own bytes
+    if (f.index + f[0].length !== +f[1]) throw new Error('decode: the loader points at the wrong offset');
+    return runDecoder(zlib.inflateRawSync(pg.subarray(-f[2])).toString('latin1'), { I: pg.subarray(+f[1]) });
+  }
   const A = '<script type=x id=j>', B = '</script><script type=x id=k>', C = '</script><script>';
   const a = s.indexOf(A) + A.length, b = s.indexOf(B, a), c = b + B.length, e = s.indexOf(C, c);
   if (a < A.length || b < 0 || e < 0) throw new Error('decode: not a big-mode Sardine page');
@@ -26,11 +31,15 @@ export function decodeBigPage(pg) {
   const text = td1252.decode(pg.subarray(a, b)).replaceAll('\0', '�');
   const ktext = td1252.decode(pg.subarray(c, e)).replaceAll('\0', '�');
   const dec = zlib.inflateRawSync(Buffer.from([...ktext].map((ch, i) => (M[ch] + (KB ? KB[cls(i)] : K)) & 255))).toString('latin1');
+  return runDecoder(dec, { text, M });
+}
+
+function runDecoder(dec, { text, M, I }) {
   const end = dec.lastIndexOf('(0,eval)(J)'), body = dec.slice(0, end);   // the tail is the global eval (+ the onload call); strong pages have a terser-mangled body
   if (end < 0) throw new Error('decode: no (0,eval)(J) tail in the decoder');
   const nb = [...body.matchAll(/\bW(\d+)=/g)].length, ws = Array.from({ length: nb }, (_, i) => 'W' + i);
   const t0 = performance.now();
-  const got = new Function('j', 'M', `var I,J${ws.map((w) => ',' + w).join('')};${body};return [J${ws.map((w) => ',' + w).join('')}]`)({ text }, M);
+  const got = new Function('j', 'M', 'I', `var J${ws.map((w) => ',' + w).join('')};${body};return [J${ws.map((w) => ',' + w).join('')}]`)({ text }, M, I);
   return { js: Buffer.from(got[0], 'utf8'), blobs: got.slice(1), tail: dec.slice(end), ms: Math.round(performance.now() - t0) };
 }
 

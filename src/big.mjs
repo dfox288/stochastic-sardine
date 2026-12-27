@@ -6,7 +6,7 @@
 //   LOADER   ~250 B: builds the char -> byte map, inflates DECODER with DecompressionStream, evals it
 // The decoder rebuilds the input bytes, decodes the JS part as UTF-8 into the global J and runs it with an indirect (global)
 // eval. Blob i is a Uint8Array in the global W<i> (W0, W1, ...) before the JS runs.
-import { DEF, XA, encode, decoderJS, primeText, deflateClean, deflateBlocks, loader, hasTerser, hasZopfli } from './sardine.mjs';
+import { DEF, XA, encode, decoderJS, primeText, deflateClean, deflateBlocks, deflateRaw, loader, fetchLoader, hasTerser, hasZopfli } from './sardine.mjs';
 
 export { hasTerser, hasZopfli };
 
@@ -172,11 +172,17 @@ export function packBytes(bytes, lens, params = DEFAULT_PARAMS, { onload = false
     if (++tries > 20) throw new Error('sardine: the coded bytes keep spelling an HTML script hazard; change a parameter');
     O = { ...O, lr: O.lr + 1 };
   }
-  const { z, pg, K, sh } = (O.kb ? deflateBlocks : deflateClean)(dec, { useZopfli: !!O.zop });
-  return { O, blob, dec, z, pg, K, loader: loader(K, sh), tools: { terser: !!O.terse && hasTerser, zopfli: !!O.zop && hasZopfli } };
+  const { z, pg, K, sh } = (O.raw ? deflateRaw : O.kb ? deflateBlocks : deflateClean)(dec, { useZopfli: !!O.zop });
+  return { O, blob, dec, z, pg, K, loader: O.raw ? '' : loader(K, sh), tools: { terser: !!O.terse && hasTerser, zopfli: !!O.zop && hasZopfli } };
 }
 
 export function page(head, r) {
+  if (r.O.raw) {   // --fetch: [head] <svg onload=LOADER> BLOB DECODER. The loader holds its own end as a number
+    const h = Buffer.from(head, 'latin1');
+    let at = h.length;
+    for (let i = 0; i < 9; i++) at = h.length + (r.loader = fetchLoader(at, r.z.length)).length;
+    return Buffer.concat([h, Buffer.from(r.loader, 'latin1'), r.blob, r.z]);
+  }
   return Buffer.concat([Buffer.from(headWithMeta(head) + '<script type=x id=j>', 'latin1'), r.blob,
     Buffer.from('</script><script type=x id=k>', 'latin1'), r.pg, Buffer.from(`</script><script>${r.loader}</script>`, 'latin1')]);
 }
